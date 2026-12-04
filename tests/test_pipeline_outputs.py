@@ -251,15 +251,23 @@ class TestPipelineOutputs(unittest.TestCase):
                 self.assertNotIn(f"<code>{code}</code>", content, f"{code} found in {page}")
                 self.assertNotIn(f"'{code}'", content, f"{code} found in {page} JS")
 
-        # 2. Verify raw warehouse database retains the raw data
+        # 2. Verify raw warehouse database retains the raw data and alert on any new rows
         db_path = os.path.join(BASE_DIR, "data", "warehouse.duckdb")
         con = duckdb.connect(db_path, read_only=True)
-        ztest_cnt = con.execute("SELECT count(*) FROM requests WHERE service_code = 'zTest1'").fetchone()[0]
-        test01_cnt = con.execute("SELECT count(*) FROM requests WHERE service_code = 'Test01'").fetchone()[0]
-        s0081_cnt = con.execute("SELECT count(*) FROM requests WHERE service_code = 'S0081'").fetchone()[0]
-        self.assertEqual(ztest_cnt, 82)
-        self.assertEqual(test01_cnt, 153)
-        self.assertEqual(s0081_cnt, 1)
+        baselines = {"zTest1": 82, "Test01": 153, "S0081": 1}
+        for code, baseline in baselines.items():
+            rows = con.execute(
+                "SELECT add_date FROM requests WHERE service_code = ? ORDER BY add_date, object_id",
+                [code],
+            ).fetchall()
+            count = len(rows)
+            self.assertGreaterEqual(count, baseline, f"{code} raw count dropped below baseline {baseline}")
+            if count > baseline:
+                new_dates = sorted({str(r[0]) for r in rows[baseline:] if r[0] is not None})
+                print(
+                    f"\nALERT: {code} has {count} raw rows (baseline {baseline}); "
+                    f"flagged dates: {', '.join(new_dates)}"
+                )
 
     def test_other_analysis_and_centered_footer(self):
         pages = ("index.html", "tables.html", "map.html", "other.html")

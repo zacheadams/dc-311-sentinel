@@ -13,9 +13,11 @@ Strictly adheres to Agents.md:
 """
 
 import os
+import re
 import subprocess
 import sys
 import time
+from datetime import datetime
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SCRIPTS_DIR = os.path.join(BASE_DIR, "scripts")
@@ -29,6 +31,29 @@ def run_step(script_name, extra_args=None):
     t0 = time.time()
     subprocess.run(cmd, check=True)
     print(f"=== Completed {script_name} in {time.time() - t0:.1f}s ===\n")
+
+
+def update_thought_timestamp(slug):
+    """Update updatedDate in sibling zach-online/src/content/thoughts/<slug>.md if present."""
+    thought_path = os.path.join(
+        os.path.dirname(BASE_DIR), "zach-online", "src", "content", "thoughts", f"{slug}.md"
+    )
+    if not os.path.exists(thought_path):
+        return
+    with open(thought_path, "r", encoding="utf-8") as f:
+        content = f.read()
+    now_iso = datetime.now().astimezone().isoformat(timespec="seconds")
+    updated, count = re.subn(
+        r"^updatedDate:\s*.*$",
+        f"updatedDate: {now_iso}",
+        content,
+        count=1,
+        flags=re.MULTILINE,
+    )
+    if count:
+        with open(thought_path, "w", encoding="utf-8") as f:
+            f.write(updated)
+        print(f"Updated {thought_path} updatedDate -> {now_iso}")
 
 
 def main():
@@ -49,6 +74,7 @@ def main():
     run_step("build_trends_page.py")
     run_step("build_map_page.py")
     run_step("build_tables_page.py")
+    update_thought_timestamp("311-sentinel")
 
     if with_missed_collections:
         missed_dir = os.path.join(os.path.dirname(BASE_DIR), "dc-missed-collections")
