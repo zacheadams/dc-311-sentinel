@@ -7,6 +7,7 @@ Usage:
   .venv/bin/python scripts/update_pipeline.py --skip-fetch            # Rebuild warehouse, JSON, and HTML from local Parquet
   .venv/bin/python scripts/update_pipeline.py --sync-gdrive           # Also sync raw Parquet & warehouse to Google Drive
   .venv/bin/python scripts/update_pipeline.py --with-missed-collections  # Also rebuild sibling dc-missed-collections from warehouse
+  .venv/bin/python scripts/update_pipeline.py --skip-deploy              # Skip building/deploying sibling zach-online via Wrangler
 
 Strictly adheres to Agents.md:
 - Strictly zero emojis across code, logs, and outputs
@@ -56,12 +57,33 @@ def update_thought_timestamp(slug):
         print(f"Updated {thought_path} updatedDate -> {now_iso}")
 
 
+def deploy_zach_online():
+    """Build and deploy sibling zach-online via Wrangler if present."""
+    zach_dir = os.path.join(os.path.dirname(BASE_DIR), "zach-online")
+    if not os.path.exists(zach_dir):
+        return
+    print("=== Building and deploying sibling zach-online via Wrangler ===")
+    t0 = time.time()
+    env = dict(os.environ)
+    env["ASTRO_TELEMETRY_DISABLED"] = "1"
+    env.setdefault("CLOUDFLARE_ACCOUNT_ID", "9261ac50c4efaedd4ac813c9aad0590f")
+    subprocess.run(["npm", "run", "build"], cwd=zach_dir, env=env, check=True)
+    subprocess.run(
+        ["npx", "-y", "wrangler", "pages", "deploy", "dist", "--project-name=zach-online", "--branch=main"],
+        cwd=zach_dir,
+        env=env,
+        check=True,
+    )
+    print(f"=== Deployed zach-online in {time.time() - t0:.1f}s ===\n")
+
+
 def main():
     t_start = time.time()
     skip_fetch = "--skip-fetch" in sys.argv
     full_fetch = "--full" in sys.argv
     sync_gdrive = "--sync-gdrive" in sys.argv
     with_missed_collections = "--with-missed-collections" in sys.argv
+    skip_deploy = "--skip-deploy" in sys.argv or os.environ.get("SKIP_ZACH_ONLINE_DEPLOY") == "1"
 
     if not skip_fetch:
         run_step("fetch_boundaries.py")
@@ -85,8 +107,12 @@ def main():
         t0 = time.time()
         env = dict(os.environ)
         env["SENTINEL_DIR"] = BASE_DIR
+        env["SKIP_ZACH_ONLINE_DEPLOY"] = "1"
         subprocess.run([sys.executable, missed_script], cwd=missed_dir, env=env, check=True)
         print(f"=== Completed dc-missed-collections pipeline in {time.time() - t0:.1f}s ===\n")
+
+    if not skip_deploy:
+        deploy_zach_online()
 
     if sync_gdrive:
         run_step("sync_gdrive.py", ["push"])
