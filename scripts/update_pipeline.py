@@ -96,6 +96,7 @@ def main():
     run_step("build_trends_page.py")
     run_step("build_map_page.py")
     run_step("build_tables_page.py")
+    run_step("build_wrapped_page.py")
     update_thought_timestamp("311-sentinel")
 
     if with_missed_collections:

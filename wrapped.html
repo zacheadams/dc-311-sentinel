@@ -1,0 +1,1088 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="robots" content="noindex, nofollow">
+  <title>DC 311 Sentinel • 2026 Wrapped (Draft)</title>
+  <!-- Self-hosted IBM Plex Mono (loaded via @font-face in CSS) -->
+  <style>
+    @font-face {
+      font-family: 'IBM Plex Mono';
+      font-style: normal;
+      font-weight: 400;
+      font-display: swap;
+      src: url('assets/fonts/IBMPlexMono-Regular.woff2') format('woff2');
+    }
+    @font-face {
+      font-family: 'IBM Plex Mono';
+      font-style: italic;
+      font-weight: 400;
+      font-display: swap;
+      src: url('assets/fonts/IBMPlexMono-Italic.woff2') format('woff2');
+    }
+    @font-face {
+      font-family: 'IBM Plex Mono';
+      font-style: normal;
+      font-weight: 500;
+      font-display: swap;
+      src: url('assets/fonts/IBMPlexMono-Medium.woff2') format('woff2');
+    }
+    @font-face {
+      font-family: 'IBM Plex Mono';
+      font-style: normal;
+      font-weight: 600;
+      font-display: swap;
+      src: url('assets/fonts/IBMPlexMono-SemiBold.woff2') format('woff2');
+    }
+    @font-face {
+      font-family: 'IBM Plex Mono';
+      font-style: normal;
+      font-weight: 700;
+      font-display: swap;
+      src: url('assets/fonts/IBMPlexMono-Bold.woff2') format('woff2');
+    }
+    @font-face {
+      font-family: 'IBM Plex Mono';
+      font-style: normal;
+      font-weight: 800;
+      font-display: swap;
+      src: url('assets/fonts/IBMPlexMono-Bold.woff2') format('woff2');
+    }
+
+    :root {
+      --font-mono: 'IBM Plex Mono', monospace;
+
+      /* Light Theme (Default) */
+      --bg-page: #f8fafc;
+      --bg-surface: #ffffff;
+      --bg-card: #ffffff;
+      --bg-panel: rgba(255, 255, 255, 0.95);
+      --bg-input: #f1f5f9;
+      --border: #d4d4d8;
+      --border-dark: #18181b;
+      --border-focus: #09090b;
+      --text-main: #09090b;
+      --text-muted: #52525b;
+      --text-dim: #71717a;
+      --accent: #2563eb;
+      --accent-hover: #1d4ed8;
+      --surge-color: #dc2626;
+      --decline-color: #16a34a;
+      --combined-color: #2563eb;
+      --warning-color: #d97706;
+      --ward-boundary: #7c3aed;
+      --card-shadow: 0 4px 12px rgba(0, 0, 0, 0.05);
+      --badge-bg: rgba(37, 99, 235, 0.08);
+      --badge-border: rgba(37, 99, 235, 0.25);
+    }
+
+    [data-theme="dark"] {
+      /* Dark Theme */
+      --bg-page: #09090b;
+      --bg-surface: #121215;
+      --bg-card: #121215;
+      --bg-panel: rgba(18, 18, 21, 0.95);
+      --bg-input: #18181b;
+      --border: #27272a;
+      --border-dark: #3f3f46;
+      --border-focus: #f4f4f5;
+      --text-main: #f4f4f5;
+      --text-muted: #a1a1aa;
+      --text-dim: #71717a;
+      --accent: #38bdf8;
+      --accent-hover: #0284c7;
+      --surge-color: #ef4444;
+      --decline-color: #22c55e;
+      --combined-color: #38bdf8;
+      --warning-color: #f59e0b;
+      --ward-boundary: #c084fc;
+      --card-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+      --badge-bg: rgba(56, 189, 248, 0.12);
+      --badge-border: rgba(56, 189, 248, 0.3);
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      font-family: inherit;
+    }
+
+    input, button, select, textarea, optgroup {
+      font-family: var(--font-mono) !important;
+    }
+
+    body {
+      background-color: var(--bg-page);
+      color: var(--text-main);
+      font-family: var(--font-mono);
+      line-height: 1.5;
+      padding-bottom: 64px;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .kw-surge { color: var(--surge-color); font-weight: 700; }
+    .kw-decline { color: var(--decline-color); font-weight: 700; }
+    .kw-combined { color: var(--combined-color); font-weight: 700; }
+    .kw-warn { color: var(--warning-color); font-weight: 700; }
+
+    /* Top Navigation Bar */
+    .site-nav {
+      background: var(--bg-panel);
+      backdrop-filter: blur(12px);
+      border-bottom: 1px solid var(--border);
+      position: sticky;
+      top: 0;
+      z-index: 1000;
+      padding: 10px 20px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .nav-brand {
+      display: flex;
+      flex-direction: column;
+    }
+
+    .nav-title {
+      font-size: 14px;
+      font-weight: 800;
+      color: var(--text-main);
+      letter-spacing: -0.01em;
+      text-decoration: none;
+    }
+
+    .nav-subtitle {
+      font-size: 11px;
+      color: var(--text-muted);
+    }
+
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .nav-link {
+      color: var(--text-muted);
+      text-decoration: none;
+      font-size: 12px;
+      font-weight: 600;
+      padding: 5px 10px;
+      border-radius: 2px;
+      border: 1px solid transparent;
+      transition: all 0.15s ease;
+    }
+
+    .nav-link:hover {
+      color: var(--text-main);
+      border-color: var(--border);
+      background: var(--bg-input);
+    }
+
+    .nav-link.active {
+      color: var(--text-main);
+      background: var(--badge-bg);
+      border-color: var(--badge-border);
+      font-weight: 700;
+    }
+
+    .btn-action {
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      color: var(--text-main);
+      padding: 5px 10px;
+      border-radius: 2px;
+      font-size: 11px;
+      font-weight: 700;
+      cursor: pointer;
+      font-family: var(--font-mono);
+      transition: all 0.15s ease;
+    }
+
+    .btn-action:hover {
+      border-color: var(--text-main);
+      background: var(--bg-input);
+    }
+
+    .page-container {
+      max-width: 1220px;
+      margin: 0 auto;
+      padding: 28px 20px;
+    }
+
+    .section-block {
+      margin-bottom: 40px;
+    }
+
+    .section-header {
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 10px;
+      margin-bottom: 18px;
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+
+    .section-title {
+      font-size: 16px;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+    }
+
+    .section-subtitle {
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+
+    .kpi-row {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(185px, 1fr));
+      gap: 12px;
+      margin-bottom: 32px;
+    }
+
+    .kpi-box {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 2px;
+      padding: 16px;
+      box-shadow: var(--card-shadow);
+    }
+
+    .kpi-num {
+      font-size: 24px;
+      font-weight: 800;
+      color: var(--text-main);
+      line-height: 1.15;
+      margin-bottom: 4px;
+    }
+
+    .kpi-label {
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      color: var(--text-muted);
+      letter-spacing: 0.03em;
+    }
+
+    .kpi-sub {
+      font-size: 11px;
+      color: var(--text-dim);
+      margin-top: 4px;
+    }
+
+    .card {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 2px;
+      padding: 18px;
+      box-shadow: var(--card-shadow);
+    }
+
+    .controls-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+      margin-bottom: 16px;
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 2px;
+      padding: 12px;
+    }
+
+    .control-group {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+    }
+
+    .control-label {
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      color: var(--text-muted);
+    }
+
+    select, input[type="text"], input[type="search"] {
+      background: var(--bg-input);
+      color: var(--text-main);
+      border: 1px solid var(--border);
+      border-radius: 2px;
+      padding: 6px 10px;
+      font-size: 12px;
+    }
+
+    select:focus, input:focus {
+      outline: none;
+      border-color: var(--border-focus);
+    }
+
+    /* Tables */
+    .table-wrap {
+      overflow-x: auto;
+      border: 1px solid var(--border);
+      border-radius: 2px;
+      background: var(--bg-card);
+    }
+
+    table.data-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12px;
+    }
+
+    table.data-table th,
+    table.data-table td {
+      padding: 8px 10px;
+      border-bottom: 1px solid var(--border);
+      text-align: left;
+      vertical-align: top;
+    }
+
+    table.data-table th {
+      background: var(--bg-input);
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.02em;
+      color: var(--text-main);
+      cursor: pointer;
+      user-select: none;
+      white-space: nowrap;
+    }
+
+    table.data-table th:hover {
+      background: var(--badge-bg);
+    }
+
+    table.data-table th[data-sort-dir="asc"]::after {
+      content: " \2191";
+      opacity: 0.7;
+      font-size: 10px;
+    }
+
+    table.data-table th[data-sort-dir="desc"]::after {
+      content: " \2193";
+      opacity: 0.7;
+      font-size: 10px;
+    }
+
+    table.data-table tr:hover td {
+      background: rgba(37, 99, 235, 0.03);
+    }
+
+    .num {
+      text-align: right !important;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .badge {
+      display: inline-block;
+      padding: 2px 6px;
+      font-size: 10px;
+      font-weight: 700;
+      border-radius: 2px;
+      border: 1px solid var(--border);
+      text-transform: uppercase;
+      white-space: nowrap;
+    }
+
+    .badge-surge {
+      color: var(--surge-color);
+      border-color: var(--surge-color);
+      background: rgba(220, 38, 38, 0.08);
+    }
+
+    .badge-decline {
+      color: var(--decline-color);
+      border-color: var(--decline-color);
+      background: rgba(22, 163, 74, 0.08);
+    }
+
+    .badge-weather {
+      color: var(--warning-color);
+      border-color: var(--warning-color);
+      background: rgba(217, 119, 6, 0.08);
+    }
+
+    .badge-neutral {
+      color: var(--text-muted);
+      border-color: var(--border);
+      background: var(--bg-input);
+    }
+
+    .tag-pill {
+      display: inline-block;
+      padding: 1px 6px;
+      margin: 1px 3px 1px 0;
+      font-size: 10px;
+      border: 1px solid var(--border);
+      border-radius: 2px;
+      background: var(--bg-input);
+      color: var(--text-main);
+    }
+
+    .site-footer {
+      margin-top: 56px;
+      padding-top: 20px;
+      padding-bottom: 24px;
+      border-top: 1px solid var(--border);
+      font-size: 11px;
+      color: var(--text-muted);
+      text-align: center;
+    }
+    .site-footer p {
+      margin: 0;
+    }
+
+    @page {
+      size: letter;
+      margin: 0.5in;
+    }
+
+    @media print {
+      .site-nav, .controls-bar, .no-print {
+        display: none !important;
+      }
+      body {
+        background: #ffffff !important;
+        color: #000000 !important;
+        padding-bottom: 0;
+      }
+      .page-container {
+        max-width: 100%;
+        padding: 0;
+      }
+      .card, .kpi-box, .table-wrap {
+        box-shadow: none !important;
+        border-color: #000000 !important;
+      }
+    }
+    .page-container {
+      max-width: 1120px;
+      padding: 28px 20px 16px 20px;
+    }
+    .wrapped-hero {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 2px;
+      padding: 32px 24px;
+      margin-bottom: 32px;
+      box-shadow: var(--card-shadow);
+    }
+    .wrapped-hero-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-bottom: 14px;
+    }
+    .wrapped-title {
+      font-size: 28px;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+      line-height: 1.2;
+      margin-bottom: 10px;
+    }
+    .wrapped-desc {
+      font-size: 13px;
+      color: var(--text-muted);
+      line-height: 1.65;
+      max-width: 780px;
+    }
+    .grid-cards {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(245px, 1fr));
+      gap: 12px;
+    }
+    .card-meta-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 8px;
+    }
+    .card-code {
+      font-size: 11px;
+      color: var(--text-muted);
+    }
+    .card-title {
+      font-size: 14px;
+      font-weight: 800;
+      color: var(--text-main);
+      margin-bottom: 6px;
+      line-height: 1.35;
+    }
+    .card-stat-big {
+      font-size: 20px;
+      font-weight: 800;
+      color: var(--text-main);
+      margin-bottom: 6px;
+      font-variant-numeric: tabular-nums;
+    }
+    .card-stat-delta {
+      font-size: 12px;
+      font-weight: 600;
+    }
+    .card-subline {
+      font-size: 11px;
+      color: var(--text-muted);
+      line-height: 1.5;
+    }
+    .card-subline strong {
+      color: var(--text-main);
+    }
+    .draft-slot {
+      margin-top: 12px;
+      padding: 12px 14px;
+      background: var(--bg-input);
+      border: 1px dashed var(--border-dark);
+      border-radius: 2px;
+      font-size: 12px;
+      color: var(--text-muted);
+      line-height: 1.6;
+    }
+    .draft-slot strong {
+      color: var(--text-main);
+    }
+    .checklist-list {
+      list-style: none;
+      display: grid;
+      gap: 8px;
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+    .checklist-list li {
+      padding: 8px 12px;
+      background: var(--bg-input);
+      border-left: 3px solid var(--accent);
+      border-radius: 2px;
+    }
+    @media print {
+      .wrapped-hero, .card, .draft-slot {
+        box-shadow: none !important;
+        break-inside: avoid;
+      }
+    }
+  </style>
+</head>
+<body>
+  <nav class="site-nav">
+    <div class="nav-brand">
+      <span class="nav-title">DC 311 Sentinel • 2026 Wrapped</span>
+      <span class="nav-subtitle">Placeholder Draft — 2026 Sentinel Data through Dec 4, 2026</span>
+    </div>
+    <div class="nav-links">
+      <button id="theme-toggle-btn" class="btn-action" onclick="toggleTheme()">Theme: Light</button>
+    </div>
+  </nav>
+
+  <main class="page-container">
+    <!-- Hero / Draft Banner -->
+    <section class="wrapped-hero">
+      <div class="wrapped-hero-top">
+        <span class="badge badge-weather">Draft Placeholder • Unlisted</span>
+        <span class="tag-pill">Coverage: Jan 1 – Dec 4, 2026</span>
+      </div>
+      <h1 class="wrapped-title">DC 311 Wrapped: 2026 Year in Review</h1>
+      <p class="wrapped-desc">
+        Standalone placeholder page staged for the upcoming 2026 DC 311 Wrapped post on <strong>thoughts.zach.online</strong>.
+        All metrics below are live-compiled from the DC 311 Sentinel data warehouse and will be paired with final editorial narrative and custom visuals once the post is ready.
+      </p>
+      <div class="draft-slot">
+        <strong>[Editorial Lead Placeholder]</strong> Reserve this opening slot for the 2026 thesis, year-end framing, and direct link back to the companion essay on thoughts.zach.online.
+      </div>
+    </section>
+
+    <!-- Chapter 01: District-Wide Totals -->
+    <section class="section-block">
+      <div class="section-header">
+        <div>
+          <h2 class="section-title">01. The Big Picture (2026 YTD)</h2>
+          <p class="section-subtitle">District-wide 311 volume, turnaround speed, SLA compliance, and active backlog through Dec 4, 2026</p>
+        </div>
+        <span class="tag-pill">Source: summary_top.json</span>
+      </div>
+      <div class="kpi-row">
+        <div class="kpi-box">
+          <div class="kpi-num">477,345<br><span style="font-size:15px;" class="kw-surge">(+14.0%)</span></div>
+          <div class="kpi-label">2026 YTD Requests</div>
+          <div class="kpi-sub">vs. 418,871 in 2025</div>
+        </div>
+        <div class="kpi-box">
+          <div class="kpi-num">37,310<br><span style="font-size:15px;" class="kw-surge">(+30.2%)</span></div>
+          <div class="kpi-label">Last 30 Days Requests</div>
+          <div class="kpi-sub">vs. 28,657 in 2025</div>
+        </div>
+        <div class="kpi-box">
+          <div class="kpi-num">65.4h<br><span style="font-size:15px;" class="kw-decline">(-6.4%)</span></div>
+          <div class="kpi-label">Median Resolution Time</div>
+          <div class="kpi-sub">vs. 69.9h in 2025</div>
+        </div>
+        <div class="kpi-box">
+          <div class="kpi-num">86.2%<br><span style="font-size:15px;" class="kw-surge">(-2.5%)</span></div>
+          <div class="kpi-label">On-Time SLA Compliance</div>
+          <div class="kpi-sub">vs. 88.7% in 2025</div>
+        </div>
+        <div class="kpi-box">
+          <div class="kpi-num">32,122</div>
+          <div class="kpi-label">Open 2026 Backlog</div>
+          <div class="kpi-sub">126 active 2026 service types</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Chapter 02: Top 5 Requests -->
+    <section class="section-block">
+      <div class="section-header">
+        <div>
+          <h2 class="section-title">02. Top 5 Most Requested Services</h2>
+          <p class="section-subtitle">Highest-volume 311 service codes filed by District residents in 2026 YTD</p>
+        </div>
+        <span class="tag-pill">Top 5 Leaderboard</span>
+      </div>
+      <div class="grid-cards">
+        <div class="card">
+          <div class="card-meta-row">
+            <span class="badge badge-neutral">Rank #1</span>
+            <span class="card-code"><code>S0031</code> • DPW</span>
+          </div>
+          <div class="card-title">Bulk Collection</div>
+          <div class="card-stat-big">64,058 <span class="card-stat-delta ">(+0.8% YoY)</span></div>
+          <div class="card-subline">Share: <strong>13.42%</strong> • Median: <strong>166.2h</strong> • SLA: <strong>91.9%</strong></div>
+        </div>
+        <div class="card">
+          <div class="card-meta-row">
+            <span class="badge badge-neutral">Rank #2</span>
+            <span class="card-code"><code>S0261</code> • DPW</span>
+          </div>
+          <div class="card-title">Parking Enforcement</div>
+          <div class="card-stat-big">56,108 <span class="card-stat-delta ">(+1.6% YoY)</span></div>
+          <div class="card-subline">Share: <strong>11.75%</strong> • Median: <strong>1.1h</strong> • SLA: <strong>98.9%</strong></div>
+        </div>
+        <div class="card">
+          <div class="card-meta-row">
+            <span class="badge badge-neutral">Rank #3</span>
+            <span class="card-code"><code>S0477</code> • DPW</span>
+          </div>
+          <div class="card-title">Scheduled Yard Waste</div>
+          <div class="card-stat-big">36,459 <span class="card-stat-delta ">(+4.7% YoY)</span></div>
+          <div class="card-subline">Share: <strong>7.64%</strong> • Median: <strong>213.8h</strong> • SLA: <strong>92.4%</strong></div>
+        </div>
+        <div class="card">
+          <div class="card-meta-row">
+            <span class="badge badge-neutral">Rank #4</span>
+            <span class="card-code"><code>S0441</code> • DPW</span>
+          </div>
+          <div class="card-title">Trash Collection - Missed</div>
+          <div class="card-stat-big">32,407 <span class="card-stat-delta kw-surge">(+31.3% YoY)</span></div>
+          <div class="card-subline">Share: <strong>6.79%</strong> • Median: <strong>94.5h</strong> • SLA: <strong>42.9%</strong></div>
+        </div>
+        <div class="card">
+          <div class="card-meta-row">
+            <span class="badge badge-neutral">Rank #5</span>
+            <span class="card-code"><code>DCGOVTINFO</code> • OUC</span>
+          </div>
+          <div class="card-title">Government Information</div>
+          <div class="card-stat-big">22,613 <span class="card-stat-delta kw-surge">(+33.7% YoY)</span></div>
+          <div class="card-subline">Share: <strong>4.74%</strong> • Median: <strong>0.0h</strong> • SLA: <strong>100.0%</strong></div>
+        </div>
+      </div>
+      <div class="draft-slot">
+        <strong>[Narrative Placeholder — Top Requests]</strong> Add commentary on what stayed #1 and which top-five staples grew fastest in 2026.
+      </div>
+    </section>
+
+    <!-- Chapter 03: Breakout Surges & Newcomers -->
+    <section class="section-block">
+      <div class="section-header">
+        <div>
+          <h2 class="section-title">03. Breakout Surges &amp; 2026 Newcomers</h2>
+          <p class="section-subtitle">Fastest-growing high-volume service types (&gt;=500 YTD) alongside newly introduced 2026 categories</p>
+        </div>
+        <span class="tag-pill">Source: emerging_issues.json</span>
+      </div>
+      <div class="grid-cards">
+        <div class="card">
+          <div class="card-meta-row">
+            <span class="badge badge-surge">Breakout Surge</span>
+            <span class="card-code"><code>25POWEOUTA</code> • UNKNOWN</span>
+          </div>
+          <div class="card-title">Down Cable Wires</div>
+          <div class="card-stat-big"><span class="kw-surge">+3176.7%</span> <span class="card-stat-delta">(1,687 vs. 51)</span></div>
+          <div class="card-subline">Last 30d YoY: <strong>+159.2%</strong> • Category: <strong>Buildings, Property &amp; Recreation</strong></div>
+        </div>
+        <div class="card">
+          <div class="card-meta-row">
+            <span class="badge badge-surge">Breakout Surge</span>
+            <span class="card-code"><code>DMV66</code> • DMV</span>
+          </div>
+          <div class="card-title">Copy of Ticket</div>
+          <div class="card-stat-big"><span class="kw-surge">+274.8%</span> <span class="card-stat-delta">(676 vs. 180)</span></div>
+          <div class="card-subline">Last 30d YoY: <strong>+704.3%</strong> • Category: <strong>DMV &amp; Financial Assistance</strong></div>
+        </div>
+        <div class="card">
+          <div class="card-meta-row">
+            <span class="badge badge-surge">Breakout Surge</span>
+            <span class="card-code"><code>SnowIceRP24</code> • DPW</span>
+          </div>
+          <div class="card-title">Snow and Ice Removal on Public Space</div>
+          <div class="card-stat-big"><span class="kw-surge">+273.4%</span> <span class="card-stat-delta">(9,270 vs. 2,482)</span></div>
+          <div class="card-subline">Last 30d YoY: <strong>-93.3%</strong> • Category: <strong>Snow &amp; Winter Operations</strong></div>
+        </div>
+        <div class="card">
+          <div class="card-meta-row">
+            <span class="badge badge-surge">Breakout Surge</span>
+            <span class="card-code"><code>DMV31</code> • DMV</span>
+          </div>
+          <div class="card-title">Vehicle Title Issues</div>
+          <div class="card-stat-big"><span class="kw-surge">+232.5%</span> <span class="card-stat-delta">(573 vs. 172)</span></div>
+          <div class="card-subline">Last 30d YoY: <strong>+373.9%</strong> • Category: <strong>DMV &amp; Financial Assistance</strong></div>
+        </div>
+        <div class="card">
+          <div class="card-meta-row">
+            <span class="badge badge-weather">New in 2026</span>
+            <span class="card-code"><code>LIHEAP</code> • DOEE</span>
+          </div>
+          <div class="card-title">LIHEAP</div>
+          <div class="card-stat-big">4,456 <span class="card-stat-delta">(0 in 2025)</span></div>
+          <div class="card-subline">Last 30d: <strong>2,250</strong> • Category: <strong>DMV &amp; Financial Assistance</strong></div>
+        </div>
+        <div class="card">
+          <div class="card-meta-row">
+            <span class="badge badge-weather">New in 2026</span>
+            <span class="card-code"><code>SNOWREMCOMP</code> • DPW</span>
+          </div>
+          <div class="card-title">Snow Removal Complaints for Sidewalks</div>
+          <div class="card-stat-big">842 <span class="card-stat-delta">(0 in 2025)</span></div>
+          <div class="card-subline">Last 30d: <strong>0</strong> • Category: <strong>Snow &amp; Winter Operations</strong></div>
+        </div>
+      </div>
+      <div class="draft-slot">
+        <strong>[Narrative Placeholder — Surges &amp; Newcomers]</strong> Highlight structural shifts (dockless complaints, DMV issues, winter storm impacts, LIHEAP) vs. one-off weather spikes.
+      </div>
+    </section>
+
+    <!-- Chapter 04: District Filing Rhythm -->
+    <section class="section-block">
+      <div class="section-header">
+        <div>
+          <h2 class="section-title">04. District Filing Rhythm</h2>
+          <p class="section-subtitle">Peak month, day of week, hour of day, and primary responding agency in 2026 YTD</p>
+        </div>
+        <span class="tag-pill">Source: operational_patterns.json</span>
+      </div>
+      <div class="grid-cards">
+        <div class="card">
+          <div class="card-meta-row">
+            <span class="badge badge-neutral">Peak Month</span>
+            <span class="card-code">2026 YTD</span>
+          </div>
+          <div class="card-title">September</div>
+          <div class="card-stat-big">51,451</div>
+          <div class="card-subline">Highest single-month request volume in 2026</div>
+        </div>
+        <div class="card">
+          <div class="card-meta-row">
+            <span class="badge badge-neutral">Busiest Weekday</span>
+            <span class="card-code">Day of Week</span>
+          </div>
+          <div class="card-title">Tue</div>
+          <div class="card-stat-big">85,523</div>
+          <div class="card-subline">Most active filing day across all 2026 tickets</div>
+        </div>
+        <div class="card">
+          <div class="card-meta-row">
+            <span class="badge badge-neutral">Peak Hour</span>
+            <span class="card-code">Local DC Time</span>
+          </div>
+          <div class="card-title">10:00 AM</div>
+          <div class="card-stat-big">44,560</div>
+          <div class="card-subline">Single busiest hour for incoming 311 submissions</div>
+        </div>
+        <div class="card">
+          <div class="card-meta-row">
+            <span class="badge badge-neutral">Top Agency</span>
+            <span class="card-code">Workload Share</span>
+          </div>
+          <div class="card-title">DPW</div>
+          <div class="card-stat-big">69.0%</div>
+          <div class="card-subline">329,261 requests routed in 2026 YTD</div>
+        </div>
+      </div>
+      <div class="draft-slot">
+        <strong>[Narrative Placeholder — Temporal &amp; Agency Notes]</strong> Add seasonal storm context, weekday/hour behavior, and agency workload takeaways.
+      </div>
+    </section>
+
+    <!-- Chapter 05: Around the 8 Wards -->
+    <section class="section-block">
+      <div class="section-header">
+        <div>
+          <h2 class="section-title">05. Around the 8 Wards</h2>
+          <p class="section-subtitle">2026 YTD request volume, #1 service request, and top disproportionate Location Quotient per Ward</p>
+        </div>
+        <span class="tag-pill">Source: geography_stats.json</span>
+      </div>
+      <div class="grid-cards">
+        <div class="card">
+          <div class="card-meta-row">
+            <span style="font-size:15px;font-weight:800;">Ward 1</span>
+            <span class="card-code">Brianne Nadeau</span>
+          </div>
+          <div class="card-stat-big">56,359 <span class="card-stat-delta ">(+14.3% YoY)</span></div>
+          <div class="card-subline">#1 Volume: <strong>Parking Enforcement</strong></div>
+          <div class="card-subline">Signature LQ: <strong>Abandoned Bicycle (2.63x LQ)</strong></div>
+        </div>
+        <div class="card">
+          <div class="card-meta-row">
+            <span style="font-size:15px;font-weight:800;">Ward 2</span>
+            <span class="card-code">Brooke Pinto</span>
+          </div>
+          <div class="card-stat-big">53,576 <span class="card-stat-delta ">(+14.0% YoY)</span></div>
+          <div class="card-subline">#1 Volume: <strong>Parking Enforcement</strong></div>
+          <div class="card-subline">Signature LQ: <strong>Parking Meter Repair (4.31x LQ)</strong></div>
+        </div>
+        <div class="card">
+          <div class="card-meta-row">
+            <span style="font-size:15px;font-weight:800;">Ward 3</span>
+            <span class="card-code">Matthew Frumin</span>
+          </div>
+          <div class="card-stat-big">45,299 <span class="card-stat-delta ">(+13.1% YoY)</span></div>
+          <div class="card-subline">#1 Volume: <strong>Bulk Collection</strong></div>
+          <div class="card-subline">Signature LQ: <strong>Missed Curbside Compost Collection (3.24x LQ)</strong></div>
+        </div>
+        <div class="card">
+          <div class="card-meta-row">
+            <span style="font-size:15px;font-weight:800;">Ward 4</span>
+            <span class="card-code">Janeese Lewis George</span>
+          </div>
+          <div class="card-stat-big">70,394 <span class="card-stat-delta ">(+13.8% YoY)</span></div>
+          <div class="card-subline">#1 Volume: <strong>Bulk Collection</strong></div>
+          <div class="card-subline">Signature LQ: <strong>Tree Planting (2.33x LQ)</strong></div>
+        </div>
+        <div class="card">
+          <div class="card-meta-row">
+            <span style="font-size:15px;font-weight:800;">Ward 5</span>
+            <span class="card-code">Zachary Parker</span>
+          </div>
+          <div class="card-stat-big">71,843 <span class="card-stat-delta ">(+12.7% YoY)</span></div>
+          <div class="card-subline">#1 Volume: <strong>Bulk Collection</strong></div>
+          <div class="card-subline">Signature LQ: <strong>General Air Quality Concerns (3.61x LQ)</strong></div>
+        </div>
+        <div class="card">
+          <div class="card-meta-row">
+            <span style="font-size:15px;font-weight:800;">Ward 6</span>
+            <span class="card-code">Charles Allen</span>
+          </div>
+          <div class="card-stat-big">66,723 <span class="card-stat-delta ">(+9.3% YoY)</span></div>
+          <div class="card-subline">#1 Volume: <strong>Parking Enforcement</strong></div>
+          <div class="card-subline">Signature LQ: <strong>Hearings (4.93x LQ)</strong></div>
+        </div>
+        <div class="card">
+          <div class="card-meta-row">
+            <span style="font-size:15px;font-weight:800;">Ward 7</span>
+            <span class="card-code">Wendell Felder</span>
+          </div>
+          <div class="card-stat-big">63,917 <span class="card-stat-delta kw-surge">(+17.7% YoY)</span></div>
+          <div class="card-subline">#1 Volume: <strong>Bulk Collection</strong></div>
+          <div class="card-subline">Signature LQ: <strong>Smoke Alarm Application (2.43x LQ)</strong></div>
+        </div>
+        <div class="card">
+          <div class="card-meta-row">
+            <span style="font-size:15px;font-weight:800;">Ward 8</span>
+            <span class="card-code">Trayon White, Sr.</span>
+          </div>
+          <div class="card-stat-big">49,232 <span class="card-stat-delta kw-surge">(+18.5% YoY)</span></div>
+          <div class="card-subline">#1 Volume: <strong>Government Information</strong></div>
+          <div class="card-subline">Signature LQ: <strong>Government Information (5.9x LQ)</strong></div>
+        </div>
+      </div>
+      <div class="draft-slot">
+        <strong>[Narrative Placeholder — Ward Takeaways]</strong> Expand on neighborhood contrasts and Ward-specific stories for the final post.
+      </div>
+    </section>
+
+    <!-- Editorial Placeholder Checklist -->
+    <section class="section-block">
+      <div class="card">
+        <div class="card-meta-row">
+          <span class="badge badge-neutral">Post Preparation</span>
+          <span class="card-code">thoughts.zach.online</span>
+        </div>
+        <div class="card-title" style="margin-bottom:10px;">Reserved Slots for Final 2026 Wrapped Publication</div>
+        <ul class="checklist-list">
+          <li>1. Replace draft narrative placeholders with final 2026 analysis and full-year closeout figures once December completes.</li>
+          <li>2. Add custom Wrapped charts, corridor callouts, or interactive card sharing if needed for the post.</li>
+          <li>3. Link this standalone page from the new DC 311 Wrapped post on thoughts.zach.online when published.</li>
+        </ul>
+      </div>
+    </section>
+
+    <footer class="site-footer">
+      <p>Last Updated December 04, 2026</p>
+    </footer>
+  </main>
+
+  <script>
+    function escapeHtml(str) {
+      if (str === null || str === undefined) return '';
+      return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    // Theme Management
+    let currentTheme = 'light';
+    const savedTheme = localStorage.getItem('dc_311_sentinel_theme');
+    if (savedTheme) {
+      currentTheme = savedTheme;
+    } else if (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) {
+      currentTheme = 'dark';
+    }
+    document.documentElement.setAttribute('data-theme', currentTheme);
+    const themeBtn = document.getElementById('theme-toggle-btn');
+    if (themeBtn) themeBtn.innerText = currentTheme === 'dark' ? 'Theme: Dark' : 'Theme: Light';
+
+    function toggleTheme() {
+      const nextTheme = currentTheme === 'dark' ? 'light' : 'dark';
+      currentTheme = nextTheme;
+      document.documentElement.setAttribute('data-theme', nextTheme);
+      localStorage.setItem('dc_311_sentinel_theme', nextTheme);
+      const btn = document.getElementById('theme-toggle-btn');
+      if (btn) btn.innerText = nextTheme === 'dark' ? 'Theme: Dark' : 'Theme: Light';
+      if (typeof window.onThemeChange === 'function') {
+        window.onThemeChange(nextTheme);
+      }
+    }
+
+    // Bidirectional Sortable Table Helper
+    function sortTableByHeader(tableEl, th, dir) {
+      if (!tableEl || !th) return;
+      const headers = Array.from(tableEl.querySelectorAll('thead th'));
+      const colIdx = headers.indexOf(th);
+      if (colIdx === -1) return;
+      const tbody = tableEl.querySelector('tbody');
+      if (!tbody) return;
+      const rows = Array.from(tbody.querySelectorAll('tr'));
+
+      headers.forEach(h => h.removeAttribute('data-sort-dir'));
+      th.setAttribute('data-sort-dir', dir);
+
+      const isBottom = v => {
+        if (v === null || v === undefined) return true;
+        const s = String(v).trim().toUpperCase();
+        return s === 'NEW' || s === 'N/A' || s === 'NULL' || s === 'UNDEFINED' || s === '-' || s === 'NONE';
+      };
+
+      rows.sort((a, b) => {
+        const cellA = a.children[colIdx];
+        const cellB = b.children[colIdx];
+        if (!cellA || !cellB) return 0;
+        const valA = cellA.getAttribute('data-val') !== null ? cellA.getAttribute('data-val') : cellA.innerText.trim();
+        const valB = cellB.getAttribute('data-val') !== null ? cellB.getAttribute('data-val') : cellB.innerText.trim();
+
+        const aBottom = isBottom(valA) || isBottom(cellA.innerText.trim());
+        const bBottom = isBottom(valB) || isBottom(cellB.innerText.trim());
+
+        if (aBottom && !bBottom) return 1;
+        if (!aBottom && bBottom) return -1;
+        if (aBottom && bBottom) {
+          const aIsNew = String(valA).trim().toUpperCase() === 'NEW' || cellA.innerText.trim().toUpperCase() === 'NEW';
+          const bIsNew = String(valB).trim().toUpperCase() === 'NEW' || cellB.innerText.trim().toUpperCase() === 'NEW';
+          if (aIsNew && !bIsNew) return -1;
+          if (!aIsNew && bIsNew) return 1;
+          const txtA = a.children[1] ? a.children[1].innerText.trim() : '';
+          const txtB = b.children[1] ? b.children[1].innerText.trim() : '';
+          return txtA.localeCompare(txtB);
+        }
+
+        const numA = parseFloat(String(valA).replace(/[,%+$x]/g, ''));
+        const numB = parseFloat(String(valB).replace(/[,%+$x]/g, ''));
+        const bothNum = !isNaN(numA) && !isNaN(numB) && String(valA).match(/^-?[0-9.,%+$x]+$/) && String(valB).match(/^-?[0-9.,%+$x]+$/);
+        let cmp = 0;
+        if (bothNum) {
+          cmp = numA - numB;
+        } else {
+          cmp = String(valA).localeCompare(String(valB), undefined, { numeric: true, sensitivity: 'base' });
+        }
+        return dir === 'asc' ? cmp : -cmp;
+      });
+
+      rows.forEach(r => tbody.appendChild(r));
+    }
+
+    function makeTableSortable(tableEl) {
+      if (!tableEl) return;
+      const headers = tableEl.querySelectorAll('thead th');
+      headers.forEach((th) => {
+        th.addEventListener('click', () => {
+          const currentDir = th.getAttribute('data-sort-dir') || 'desc';
+          const nextDir = currentDir === 'asc' ? 'desc' : 'asc';
+          sortTableByHeader(tableEl, th, nextDir);
+        });
+      });
+    }
+
+    function exportTableToCSV(tableId, filename) {
+      const table = document.getElementById(tableId);
+      if (!table) return;
+      const rows = Array.from(table.querySelectorAll('tr'));
+      const csvLines = rows.filter(r => r.style.display !== 'none').map(row => {
+        const cells = Array.from(row.querySelectorAll('th, td'));
+        return cells.map(c => {
+          let val = c.innerText.replace(/\s+/g, ' ').trim();
+          if (/^[=@\t\r]/.test(val)) val = "'" + val;
+          return '"' + val.replace(/"/g, '""') + '"';
+        }).join(',');
+      });
+      const blob = new Blob([csvLines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      a.click();
+      URL.revokeObjectURL(url);
+    }
+
+    function exportTableToPDF(tableId, title, filename) {
+      if (!window.jspdf || !window.jspdf.jsPDF) {
+        window.print();
+        return;
+      }
+      const { jsPDF } = window.jspdf;
+      const doc = new jsPDF({ orientation: 'landscape', unit: 'in', format: 'letter' });
+      doc.setFont('courier', 'bold');
+      doc.setFontSize(12);
+      doc.text(title, 0.5, 0.55);
+      doc.autoTable({
+        html: '#' + tableId,
+        startY: 0.75,
+        margin: { left: 0.5, right: 0.5, top: 0.5, bottom: 0.5 },
+        styles: { font: 'courier', fontSize: 7.5, cellPadding: 0.04 },
+        headStyles: { fillColor: [24, 24, 27], textColor: [255, 255, 255] }
+      });
+      doc.save(filename);
+    }
+
+    document.addEventListener('DOMContentLoaded', () => {
+      document.querySelectorAll('table.data-table').forEach(makeTableSortable);
+    });
+  </script>
+</body>
+</html>

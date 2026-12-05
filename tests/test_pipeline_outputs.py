@@ -243,7 +243,7 @@ class TestPipelineOutputs(unittest.TestCase):
             for code in test_codes:
                 self.assertNotIn(f'"{code}"', content, f"{code} found in {fname}")
 
-        for page in ("tables.html", "index.html", "other.html", "map.html"):
+        for page in ("tables.html", "index.html", "other.html", "map.html", "wrapped.html"):
             fpath = os.path.join(BASE_DIR, page)
             with open(fpath, "r", encoding="utf-8") as f:
                 content = f.read()
@@ -352,6 +352,34 @@ class TestPipelineOutputs(unittest.TestCase):
             with open(os.path.join(BASE_DIR, page), "r", encoding="utf-8") as f:
                 page_content = f.read()
             self.assertNotIn(">Wards & ANCs</a>", page_content, f"Found deprecated Wards & ANCs nav link in {page}")
+            self.assertNotIn("wrapped.html", page_content, f"Unexpected wrapped.html reference in {page}")
+
+    def test_wrapped_placeholder_standalone_and_unlisted(self):
+        wrapped_path = os.path.join(BASE_DIR, "wrapped.html")
+        self.assertTrue(os.path.exists(wrapped_path), "Missing compiled wrapped.html")
+        with open(wrapped_path, "r", encoding="utf-8") as f:
+            content = f.read()
+
+        self.assertIn('<meta name="robots" content="noindex, nofollow">', content)
+        self.assertIn("IBM Plex Mono", content)
+        self.assertIn("@page", content)
+        self.assertIn("size: letter", content)
+        self.assertIn("function escapeHtml(", content)
+        self.assertRegex(
+            content,
+            r"<p>Last Updated [A-Z][a-z]+ \d{2}, 20\d{2}</p>",
+            "Missing clean centered footer in wrapped.html",
+        )
+        self.assertIn("DC 311 Wrapped: 2026 Year in Review", content)
+        self.assertIn("toggleTheme()", content)
+
+        nav_match = re.search(r'<nav class="site-nav">.*?</nav>', content, flags=re.DOTALL)
+        self.assertIsNotNone(nav_match, "Missing standalone site-nav header in wrapped.html")
+        nav_html = nav_match.group(0)
+        self.assertNotIn('href="index.html"', nav_html)
+        self.assertNotIn('href="map.html"', nav_html)
+        self.assertNotIn('href="tables.html"', nav_html)
+        self.assertIn("toggleTheme()", nav_html)
 
     def test_map_smd_subset_and_clean_tooltip(self):
         with open(os.path.join(BASE_DIR, "data", "geography_stats.json"), "r", encoding="utf-8") as f:
