@@ -60,7 +60,7 @@ def build_trends():
         table_rows_html.append(
             f"""            <tr data-code="{escape(x['service_code'])}" data-cat="{escape(x['category'])}">
               <td><code>{escape(x['service_code'])}</code></td>
-              <td><a href="#chart-anchor" onclick="selectTrajectoryCode('{escape(x['service_code'])}')" style="color:var(--text-main);font-weight:700;">{escape(x['service_desc'])}</a></td>
+              <td><a href="#chart-anchor" class="traj-select-link" style="color:var(--text-main);font-weight:700;">{escape(x['service_desc'])}</a></td>
               <td>{escape(x['category'])}</td>
               <td class="num" data-val="{x['ytd_2026']}">{x['ytd_2026']:,}</td>
               <td class="num" data-val="{x['ytd_2025']}">{x['ytd_2025']:,}</td>
@@ -303,16 +303,6 @@ def build_trends():
     let currentGeoKey = 'CITY';
     let currentGeoLabel = 'Citywide (All Wards)';
     let _allSmdMap = null;
-
-    function escapeHtml(str) {{
-      if (!str) return '';
-      return String(str)
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;')
-        .replace(/'/g, '&#39;');
-    }}
 
     function getChartColors() {{
       const dark = document.documentElement.getAttribute('data-theme') === 'dark';
@@ -706,7 +696,7 @@ def build_trends():
         currentGeoLabel = wInfo ? wInfo.name : `Ward ${{val}}`;
 
         ancSel.disabled = false;
-        ancSel.innerHTML = `<option value="all">All ANCs in Ward ${{val}}</option>`;
+        ancSel.innerHTML = `<option value="all">All ANCs in Ward ${{escapeHtml(val)}}</option>`;
         if (wInfo && wInfo.ancs) {{
           wInfo.ancs.forEach(a => {{
             const opt = document.createElement('option');
@@ -734,12 +724,18 @@ def build_trends():
         smdSel.disabled = true;
       }} else {{
         currentGeoKey = 'A:' + val;
-        currentGeoLabel = `ANC ${{val}} (Ward ${{wardVal}})`;
-        smdSel.disabled = false;
-        smdSel.innerHTML = `<option value="all">All SMDs in ANC ${{val}}</option>`;
         const aInfo = GEO_TRENDS.hierarchy && GEO_TRENDS.hierarchy.ancs && GEO_TRENDS.hierarchy.ancs[val];
+        const ancWards = (aInfo && aInfo.wards && aInfo.wards.length) ? aInfo.wards : (wardVal && wardVal !== 'all' ? [wardVal] : []);
+        currentGeoLabel = ancWards.length > 1
+          ? `ANC ${{val}} (Wards ${{ancWards.join(' & ')}})`
+          : `ANC ${{val}} (Ward ${{wardVal !== 'all' ? wardVal : (aInfo ? aInfo.ward : '')}})`;
+        smdSel.disabled = false;
+        smdSel.innerHTML = `<option value="all">All SMDs in ANC ${{escapeHtml(val)}}</option>`;
         if (aInfo && aInfo.smds) {{
           aInfo.smds.forEach(s => {{
+            if (wardVal && wardVal !== 'all' && GEO_TRENDS.hierarchy.smd_ward && GEO_TRENDS.hierarchy.smd_ward[s] && GEO_TRENDS.hierarchy.smd_ward[s] !== wardVal) {{
+              // Include all SMDs of the multi-ward ANC or annotate those in the other ward? Keep all SMDs in the ANC for completeness
+            }}
             const opt = document.createElement('option');
             opt.value = s;
             opt.textContent = `SMD ${{s}}`;
@@ -756,8 +752,12 @@ def build_trends():
 
       if (val === 'all') {{
         currentGeoKey = 'A:' + ancVal;
+        const wardVal = document.getElementById('ward-select').value;
         const aInfo = GEO_TRENDS.hierarchy && GEO_TRENDS.hierarchy.ancs && GEO_TRENDS.hierarchy.ancs[ancVal];
-        currentGeoLabel = `ANC ${{ancVal}} (Ward ${{aInfo ? aInfo.ward : ''}})`;
+        const ancWards = (aInfo && aInfo.wards && aInfo.wards.length) ? aInfo.wards : (aInfo && aInfo.ward ? [aInfo.ward] : []);
+        currentGeoLabel = ancWards.length > 1
+          ? `ANC ${{ancVal}} (Wards ${{ancWards.join(' & ')}})`
+          : `ANC ${{ancVal}} (Ward ${{wardVal !== 'all' ? wardVal : (aInfo ? aInfo.ward : '')}})`;
       }} else {{
         currentGeoKey = 'S:' + val;
         currentGeoLabel = `SMD ${{val}}`;
@@ -843,7 +843,7 @@ def build_trends():
 
         return `<tr data-code="${{escapeHtml(scode)}}" data-cat="${{escapeHtml(info.cat)}}">
           <td><code>${{escapeHtml(scode)}}</code></td>
-          <td><a href="#chart-anchor" onclick="selectTrajectoryCode('${{escapeHtml(scode)}}')" style="color:var(--text-main);font-weight:700;">${{escapeHtml(info.desc)}}</a></td>
+          <td><a href="#chart-anchor" class="traj-select-link" style="color:var(--text-main);font-weight:700;">${{escapeHtml(info.desc)}}</a></td>
           <td>${{escapeHtml(info.cat)}}</td>
           <td class="num" data-val="${{c26 ?? 0}}">${{(c26 ?? 0).toLocaleString()}}</td>
           <td class="num" data-val="${{c25 ?? 0}}">${{(c25 ?? 0).toLocaleString()}}</td>
@@ -1055,6 +1055,17 @@ def build_trends():
     }};
 
     document.addEventListener('DOMContentLoaded', () => {{
+      const tbody = document.querySelector('#emerging-table tbody');
+      if (tbody) {{
+        tbody.addEventListener('click', (e) => {{
+          const link = e.target.closest('a.traj-select-link');
+          if (!link) return;
+          const tr = link.closest('tr');
+          if (tr && tr.dataset && tr.dataset.code) {{
+            selectTrajectoryCode(tr.dataset.code);
+          }}
+        }});
+      }}
       initTrajectorySelect();
       renderTemporalCharts();
     }});

@@ -254,20 +254,62 @@ class TestPipelineOutputs(unittest.TestCase):
         # 2. Verify raw warehouse database retains the raw data and alert on any new rows
         db_path = os.path.join(BASE_DIR, "data", "warehouse.duckdb")
         con = duckdb.connect(db_path, read_only=True)
-        baselines = {"zTest1": 82, "Test01": 153, "S0081": 1}
-        for code, baseline in baselines.items():
-            rows = con.execute(
-                "SELECT add_date FROM requests WHERE service_code = ? ORDER BY add_date, object_id",
-                [code],
-            ).fetchall()
-            count = len(rows)
-            self.assertGreaterEqual(count, baseline, f"{code} raw count dropped below baseline {baseline}")
-            if count > baseline:
-                new_dates = sorted({str(r[0]) for r in rows[baseline:] if r[0] is not None})
-                print(
-                    f"\nALERT: {code} has {count} raw rows (baseline {baseline}); "
-                    f"flagged dates: {', '.join(new_dates)}"
-                )
+        try:
+            baselines = {"zTest1": 82, "Test01": 153, "S0081": 2}
+            for code, baseline in baselines.items():
+                rows = con.execute(
+                    "SELECT add_date FROM requests WHERE service_code = ? ORDER BY add_date, object_id",
+                    [code],
+                ).fetchall()
+                count = len(rows)
+                self.assertGreaterEqual(count, baseline, f"{code} raw count dropped below baseline {baseline}")
+                if count > baseline:
+                    new_dates = sorted({str(r[0]) for r in rows[baseline:] if r[0] is not None})
+                    print(
+                        f"\nALERT: {code} has {count} raw rows (baseline {baseline}); "
+                        f"flagged dates: {', '.join(new_dates)}"
+                    )
+        finally:
+            con.close()
+
+    def test_phase1_phase2_data_and_xss_fixes(self):
+        with open(os.path.join(BASE_DIR, "data", "summary_top.json"), encoding="utf-8") as f:
+            summary = json.load(f)
+        with open(os.path.join(BASE_DIR, "data", "emerging_issues.json"), encoding="utf-8") as f:
+            emerging = json.load(f)
+        with open(os.path.join(BASE_DIR, "data", "geography_stats.json"), encoding="utf-8") as f:
+            geo = json.load(f)
+
+        # Multi-ward ANCs (3/4G and 8F) preserved while dirty raw_ward pollution removed
+        hier = emerging["geo_trends"]["hierarchy"]
+        self.assertEqual(hier["wards"]["2"]["ancs"], ["2A", "2B", "2C", "2D", "2E", "2F", "2G"])
+        self.assertEqual(hier["ancs"]["3/4G"]["wards"], ["3", "4"])
+        self.assertEqual(hier["ancs"]["8F"]["wards"], ["6", "8"])
+        self.assertIn("3/4G", hier["wards"]["3"]["ancs"])
+        self.assertIn("3/4G", hier["wards"]["4"]["ancs"])
+        self.assertIn("8F", hier["wards"]["6"]["ancs"])
+        self.assertIn("8F", hier["wards"]["8"]["ancs"])
+
+        # 3/4G01..3/4G07 SMDs sorted numerically
+        smds_34g = [k for k in geo["smds"].keys() if k.startswith("3/4G")]
+        self.assertEqual(smds_34g, [f"3/4G0{i}" for i in range(1, 8)])
+
+        # SIGTRAMA deterministic classification under Streets, Sidewalks & Signals
+        sigtrama = next((q for q in summary["service_queries"] if q["service_code"] == "SIGTRAMA"), None)
+        self.assertIsNotNone(sigtrama)
+        self.assertEqual(sigtrama["category"], "Streets, Sidewalks & Signals")
+
+        # other.html includes December 2026 and no hardcoded 11-month cutoff
+        with open(os.path.join(BASE_DIR, "other.html"), encoding="utf-8") as f:
+            other_html = f.read()
+        self.assertIn("CUTOFF_MONTH = 12", other_html)
+        self.assertNotIn("q.m26.slice(0, 11)", other_html)
+
+        # tables.html uses delegated click handler instead of inline onclick string interpolation
+        with open(os.path.join(BASE_DIR, "tables.html"), encoding="utf-8") as f:
+            tables_html = f.read()
+        self.assertNotIn('onclick="selectTrajectoryCode(', tables_html)
+        self.assertIn("traj-select-link", tables_html)
 
     def test_other_analysis_and_centered_footer(self):
         pages = ("index.html", "tables.html", "map.html", "other.html")

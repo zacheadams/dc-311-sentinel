@@ -32,12 +32,27 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if BASE_DIR not in sys.path:
+    sys.path.insert(0, BASE_DIR)
+
+from dc_shared.config import load_sentinel_config
+from dc_shared.io_utils import atomic_write_json
+
 RAW_DIR = os.path.join(BASE_DIR, "data", "raw")
 
-LAYER_MAP = {
-    2025: 18,
-    2026: 21,
-}
+
+def load_layer_map():
+    try:
+        cfg = load_sentinel_config(BASE_DIR)
+        raw_layers = cfg.get("years_config", {}).get("arcgis_layers", {})
+        if raw_layers:
+            return {int(k): int(v) for k, v in raw_layers.items()}
+    except Exception:
+        pass
+    return {2025: 18, 2026: 21}
+
+
+LAYER_MAP = load_layer_map()
 
 OUT_FIELDS = ",".join([
     "OBJECTID",
@@ -101,6 +116,8 @@ HEADERS = {
 }
 
 _tls = threading.local()
+_all_conns = []
+_conns_lock = threading.Lock()
 
 
 def get_conn():
@@ -109,6 +126,8 @@ def get_conn():
         ctx = ssl.create_default_context()
         conn = http.client.HTTPSConnection(HOST, timeout=45, context=ctx)
         _tls.conn = conn
+        with _conns_lock:
+            _all_conns.append(conn)
     return conn
 
 
@@ -119,6 +138,17 @@ def reset_conn():
             conn.close()
         except Exception:
             pass
+    _tls.conn = None
+
+
+def close_all_conns():
+    with _conns_lock:
+        for conn in _all_conns:
+            try:
+                conn.close()
+            except Exception:
+                pass
+        _all_conns.clear()
     _tls.conn = None
 
 
@@ -161,9 +191,14 @@ def get_layer_bounds_and_count(layer_id):
     bounds_res = fetch_json_keepalive(
         f"{base_path}?where=1%3D1&outStatistics={urllib.parse.quote(stats)}&f=json"
     )
-    attrs = bounds_res["features"][0]["attributes"]
-    min_oid = int(attrs.get("MIN_OID") or attrs.get("min_oid") or 1)
-    max_oid = int(attrs.get("MAX_OID") or attrs.get("max_oid") or total_count)
+    features = bounds_res.get("features") or []
+    if not features:
+        return total_count, 0, total_count
+    attrs = features[0].get("attributes") or {}
+    raw_min = attrs.get("MIN_OID") if attrs.get("MIN_OID") is not None else attrs.get("min_oid")
+    raw_max = attrs.get("MAX_OID") if attrs.get("MAX_OID") is not None else attrs.get("max_oid")
+    min_oid = int(raw_min) if raw_min is not None else 1
+    max_oid = int(raw_max) if raw_max is not None else total_count
     return total_count, min_oid, max_oid
 
 
@@ -228,6 +263,9 @@ def fetch_window(layer_id, lo_oid, hi_oid):
         "f": "json",
     })
     data = fetch_json_keepalive(f"{base_path}?{params}")
+    if data.get("exceededTransferLimit") and lo_oid < hi_oid:
+        mid = (lo_oid + hi_oid) // 2
+        return fetch_window(layer_id, lo_oid, mid) + fetch_window(layer_id, mid + 1, hi_oid)
     feats = data.get("features", [])
     rows = []
     for f in feats:
@@ -235,6 +273,52 @@ def fetch_window(layer_id, lo_oid, hi_oid):
         if attrs and attrs.get("OBJECTID") is not None:
             rows.append(normalize_record(attrs))
     return rows
+
+
+def fetch_edited_since(layer_id, max_edited_ms):
+    """Fetch all records whose EDITED timestamp exceeds max_edited_ms, ordered by OBJECTID."""
+    base_path = f"/dcgis/rest/services/DCGIS_DATA/ServiceRequests/FeatureServer/{layer_id}/query"
+    rows = []
+    last_oid = -1
+    while True:
+        where = f"EDITED > {int(max_edited_ms)} AND OBJECTID > {last_oid}"
+        params = urllib.parse.urlencode({
+            "where": where,
+            "outFields": OUT_FIELDS,
+            "orderByFields": "OBJECTID ASC",
+            "returnGeometry": "false",
+            "f": "json",
+        })
+        data = fetch_json_keepalive(f"{base_path}?{params}")
+        feats = data.get("features", [])
+        if not feats:
+            break
+        batch_max_oid = last_oid
+        for f in feats:
+            attrs = f.get("attributes")
+            if attrs and attrs.get("OBJECTID") is not None:
+                rec = normalize_record(attrs)
+                rows.append(rec)
+                if rec["OBJECTID"] > batch_max_oid:
+                    batch_max_oid = rec["OBJECTID"]
+        if not data.get("exceededTransferLimit") or batch_max_oid <= last_oid:
+            break
+        last_oid = batch_max_oid
+    return rows
+
+
+def atomic_write_parquet(table, out_parquet):
+    tmp_path = out_parquet + ".tmp"
+    try:
+        pq.write_table(table, tmp_path, compression="zstd")
+        os.replace(tmp_path, out_parquet)
+    except Exception:
+        if os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
+        raise
 
 
 def fetch_year(year, full_fetch=False, num_workers=10):
@@ -254,27 +338,57 @@ def fetch_year(year, full_fetch=False, num_workers=10):
         if year == 2026 and existing_count > 0:
             existing_rows = {r["OBJECTID"]: r for r in existing_table.to_pylist() if r["OBJECTID"] is not None}
             max_existing_oid = max(existing_rows.keys()) if existing_rows else 0
-            if max_oid <= max_existing_oid and existing_count >= total_count:
-                print(f"Year {year} Parquet already up to date ({existing_count:,} rows). Skipping.")
-                return existing_count
-            print(f"Incremental 2026 update from OBJECTID > {max_existing_oid}...")
-            windows = []
-            cur = max_existing_oid + 1
-            while cur <= max_oid:
-                windows.append((cur, min(max_oid, cur + 999)))
-                cur += 1000
-            new_count = 0
-            with concurrent.futures.ThreadPoolExecutor(max_workers=num_workers) as pool:
-                for batch in pool.map(lambda w: fetch_window(layer_id, w[0], w[1]), windows):
-                    for r in batch:
-                        existing_rows[r["OBJECTID"]] = r
-                        new_count += 1
-            merged = list(existing_rows.values())
-            merged.sort(key=lambda x: x["OBJECTID"])
-            table = pa.Table.from_pylist(merged, schema=PARQUET_SCHEMA)
-            pq.write_table(table, out_parquet, compression="zstd")
-            print(f"Saved updated {year} Parquet: {len(merged):,} rows ({new_count:,} new)")
-            return len(merged)
+            max_edited_ms = max(
+                (r["EDITED"] for r in existing_rows.values() if r.get("EDITED") is not None),
+                default=0,
+            )
+            has_gap = existing_count < total_count and max_oid <= max_existing_oid
+            if not has_gap:
+                new_count = 0
+                updated_count = 0
+
+                if max_oid > max_existing_oid:
+                    print(f"Incremental 2026 fetch for new records OBJECTID > {max_existing_oid}...")
+                    windows = []
+                    cur = max_existing_oid + 1
+                    while cur <= max_oid:
+                        windows.append((cur, min(max_oid, cur + 999)))
+                        cur += 1000
+                    with concurrent.futures.ThreadPoolExecutor(max_workers=num_workers) as pool:
+                        for batch in pool.map(lambda w: fetch_window(layer_id, w[0], w[1]), windows):
+                            for r in batch:
+                                if r["OBJECTID"] not in existing_rows:
+                                    new_count += 1
+                                existing_rows[r["OBJECTID"]] = r
+
+                if max_edited_ms > 0:
+                    print(f"Incremental 2026 refresh for updated records EDITED > {max_edited_ms}...")
+                    edited_rows = fetch_edited_since(layer_id, max_edited_ms)
+                    for r in edited_rows:
+                        oid = r["OBJECTID"]
+                        if oid not in existing_rows:
+                            new_count += 1
+                        else:
+                            updated_count += 1
+                        existing_rows[oid] = r
+
+                if new_count == 0 and updated_count == 0 and existing_count >= total_count:
+                    print(f"Year {year} Parquet already up to date ({existing_count:,} rows). Skipping.")
+                    return existing_count
+
+                merged = list(existing_rows.values())
+                merged.sort(key=lambda x: x["OBJECTID"])
+                table = pa.Table.from_pylist(merged, schema=PARQUET_SCHEMA)
+                atomic_write_parquet(table, out_parquet)
+                print(
+                    f"Saved updated {year} Parquet: {len(merged):,} rows "
+                    f"({new_count:,} new, {updated_count:,} overwritten in place)"
+                )
+                return len(merged)
+            print(
+                f"Detected OID gap in local {year} Parquet ({existing_count:,} < server {total_count:,}); "
+                "running full reconciliation..."
+            )
 
     # Build 1,000-ID windows
     windows = []
@@ -311,7 +425,7 @@ def fetch_year(year, full_fetch=False, num_workers=10):
     )
 
     table = pa.Table.from_pylist(deduped, schema=PARQUET_SCHEMA)
-    pq.write_table(table, out_parquet, compression="zstd")
+    atomic_write_parquet(table, out_parquet)
     size_mb = os.path.getsize(out_parquet) / (1024 * 1024)
     print(f"Wrote {out_parquet} ({size_mb:.2f} MB)")
     return len(deduped)
@@ -320,19 +434,21 @@ def fetch_year(year, full_fetch=False, num_workers=10):
 def main():
     full = "--full" in sys.argv
     counts = {}
-    for yr in (2025, 2026):
-        counts[yr] = fetch_year(yr, full_fetch=full)
+    try:
+        for yr in sorted(LAYER_MAP.keys()):
+            counts[yr] = fetch_year(yr, full_fetch=full)
+    finally:
+        close_all_conns()
 
     manifest_path = os.path.join(RAW_DIR, "fetch_manifest.json")
-    with open(manifest_path, "w", encoding="utf-8") as f:
-        json.dump(
-            {
-                "fetched_at_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-                "counts": counts,
-            },
-            f,
-            indent=2,
-        )
+    atomic_write_json(
+        manifest_path,
+        {
+            "fetched_at_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "counts": counts,
+        },
+        indent=2,
+    )
     print(f"Saved manifest to {manifest_path}")
 
 

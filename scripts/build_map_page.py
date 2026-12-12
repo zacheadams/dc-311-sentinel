@@ -972,7 +972,13 @@ def build_map():
         return;
       }}
       const ancs = Object.keys(GEO_STATS.ancs)
-        .filter(id => String(GEO_STATS.ancs[id].ward) === String(wardVal))
+        .filter(id => {{
+          const entry = GEO_STATS.ancs[id];
+          if (Array.isArray(entry.wards) && entry.wards.length) {{
+            return entry.wards.map(String).includes(String(wardVal));
+          }}
+          return String(entry.ward) === String(wardVal);
+        }})
         .sort(compareAnc);
       aSel.innerHTML = `<option value="all">All ANCs in Ward ${{escapeHtml(wardVal)}}</option>` +
         ancs.map(id => `<option value="${{escapeHtml(id)}}">ANC ${{escapeHtml(id)}}</option>`).join('');
@@ -1334,7 +1340,12 @@ def build_map():
       if (!p) return;
 
       selectedFeatureId = id;
-      selectedWardNum = String(p.ward || id);
+      const validWards = Array.isArray(p.wards) && p.wards.length ? p.wards.map(String) : [String(p.ward || id)];
+      if (geoLevel === 'ANC' && selectedWardNum && validWards.includes(String(selectedWardNum))) {{
+        // Preserve user's selected Ward when drilling into a multi-ward ANC (e.g., 3/4G, 8F)
+      }} else {{
+        selectedWardNum = String(p.ward || id);
+      }}
       selectedAncId = geoLevel === 'ANC' ? id : (geoLevel === 'SMD' ? p.anc : null);
 
       const wSel = document.getElementById('ward-filter-select');
@@ -1538,7 +1549,10 @@ def build_map():
         document.getElementById('insp-sub').innerText = `Councilmember: ${{p.councilmember}}`;
       }} else if (geoLevel === 'ANC') {{
         document.getElementById('insp-title').innerText = `ANC ${{id}}`;
-        document.getElementById('insp-sub').innerText = `Ward ${{p.ward}} \u2022 ${{p.councilmember}}`;
+        const wardLabel = (Array.isArray(p.wards) && p.wards.length > 1)
+          ? `Wards ${{p.wards.join(' & ')}}`
+          : `Ward ${{p.ward}}`;
+        document.getElementById('insp-sub').innerText = `${{wardLabel}} \u2022 ${{p.councilmember}}`;
       }} else {{
         const rep = formatRepName(p.rep_name);
         document.getElementById('insp-title').innerText = `SMD ${{id}}`;

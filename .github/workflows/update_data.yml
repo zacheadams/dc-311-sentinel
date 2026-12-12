@@ -29,28 +29,28 @@ jobs:
         uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
         with:
           path: data/raw
-          key: dc-311-raw-parquet-v1-${{ hashFiles('scripts/fetch_311_data.py') }}
+          key: dc-311-raw-parquet-v2-${{ hashFiles('scripts/fetch_311_data.py') }}-${{ github.run_id }}
           restore-keys: |
+            dc-311-raw-parquet-v2-${{ hashFiles('scripts/fetch_311_data.py') }}-
             dc-311-raw-parquet-v1-
 
       - name: Install Python dependencies
         run: pip install -r requirements.txt
 
       - name: Run 311 Sentinel refresh pipeline
-        run: python scripts/update_pipeline.py
+        run: python scripts/update_pipeline.py --skip-deploy
 
       - name: Run verification test suite
         run: python -m unittest discover -s tests -v
 
       - name: Commit and push updated data and static site
         run: |
-          git config --global user.name "github-actions[bot]"
-          git config --global user.email "github-actions[bot]@users.noreply.github.com"
-          git add data/*.json data/*.geojson index.html trends.html emerging.html wards.html map.html tables.html other.html
+          git config --local user.name "github-actions[bot]"
+          git config --local user.email "github-actions[bot]@users.noreply.github.com"
+          git add data/*.json data/*.geojson index.html trends.html emerging.html wards.html map.html tables.html other.html wrapped.html
           if git diff --staged --quiet; then
             echo "No data or application changes detected."
           else
             git commit -m "Automated 311 Sentinel data refresh: $(date +'%Y-%m-%d')"
-            git pull --rebase
             git push
           fi

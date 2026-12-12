@@ -49,9 +49,9 @@ class TestSpatialUtils(unittest.TestCase):
         self.assertEqual(w_c8, "8")
 
     def test_anc_sort_order(self):
-        raw = ["8F", "1B", "3/4G", "3F", "4A", "1A", "2C"]
+        raw = ["8F", "1B", "3/4G02", "3/4G", "3F", "3/4G01", "4A", "1A", "2C"]
         ordered = sorted(raw, key=anc_sort_key)
-        self.assertEqual(ordered, ["1A", "1B", "2C", "3F", "3/4G", "4A", "8F"])
+        self.assertEqual(ordered, ["1A", "1B", "2C", "3F", "3/4G", "3/4G01", "3/4G02", "4A", "8F"])
 
 
 if __name__ == "__main__":

@@ -30,22 +30,28 @@ def check_rclone():
     if not rclone_bin:
         sys.exit("Error: 'rclone' executable not found in PATH. Install rclone first.")
     # Check if gdrive remote is configured
-    res = subprocess.run([rclone_bin, "listremotes"], capture_output=True, text=True)
-    if "gdrive:" not in res.stdout:
+    res = subprocess.run([rclone_bin, "listremotes"], capture_output=True, text=True, check=True)
+    if "gdrive:" not in [line.strip() for line in res.stdout.splitlines()]:
         sys.exit("Error: 'gdrive:' remote is not configured in rclone. Run 'rclone config' first.")
     return rclone_bin
 
 
 def push_to_gdrive(rclone_bin):
+    required_raw = ("sr_2025.parquet", "sr_2026.parquet", "dc_weather_daily.parquet")
+    for fname in required_raw:
+        fpath = os.path.join(RAW_DIR, fname)
+        if not os.path.isfile(fpath) or os.path.getsize(fpath) <= 0:
+            sys.exit(f"Error: Refusing destructive rclone sync because required file is missing or empty: {fpath}")
+
+    if os.path.exists(WAREHOUSE_PATH + ".wal"):
+        sys.exit(f"Error: Found active DuckDB WAL file ({WAREHOUSE_PATH}.wal); close writers before pushing.")
+
     print(f"Syncing raw Parquet datasets to {GDRIVE_REMOTE}/raw/ ...")
-    if os.path.exists(RAW_DIR):
-        subprocess.run(
-            [rclone_bin, "sync", RAW_DIR, f"{GDRIVE_REMOTE}/raw", "--stats=5s", "--stats-one-line"],
-            check=True,
-        )
-        print("Raw datasets synchronized successfully.")
-    else:
-        print(f"Warning: Local raw directory '{RAW_DIR}' not found. Skipping raw sync.")
+    subprocess.run(
+        [rclone_bin, "sync", RAW_DIR, f"{GDRIVE_REMOTE}/raw", "--stats=5s", "--stats-one-line"],
+        check=True,
+    )
+    print("Raw datasets synchronized successfully.")
 
     if os.path.exists(WAREHOUSE_PATH):
         print(f"Uploading warehouse database to {GDRIVE_REMOTE}/ ...")

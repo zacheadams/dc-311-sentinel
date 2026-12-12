@@ -16,18 +16,27 @@ import json
 import math
 import os
 import re
+import sys
 import time
 from collections import Counter, defaultdict
 from datetime import date, timedelta
 
 import duckdb
 
-from spatial_utils import anc_sort_key
+BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if BASE_DIR not in sys.path:
+    sys.path.insert(0, BASE_DIR)
+
+from dc_shared.config import load_sentinel_config
+from dc_shared.io_utils import atomic_write_json
+from dc_shared.spatial_utils import anc_sort_key, build_geo_hierarchy
 from text_utils import clean_service_desc
 
-BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WAREHOUSE_DB = os.path.join(BASE_DIR, "data", "warehouse.duckdb")
 CONFIG_JSON = os.path.join(BASE_DIR, "data", "config.json")
+WARD_GEOJSON = os.path.join(BASE_DIR, "data", "dc_wards.geojson")
+ANC_GEOJSON = os.path.join(BASE_DIR, "data", "dc_ancs.geojson")
+SMD_GEOJSON = os.path.join(BASE_DIR, "data", "dc_smds.geojson")
 
 OUT_SUMMARY_TOP = os.path.join(BASE_DIR, "data", "summary_top.json")
 OUT_GEOGRAPHY = os.path.join(BASE_DIR, "data", "geography_stats.json")
@@ -144,6 +153,9 @@ def fit_weather_baseline_and_predict(daily_2025, daily_2026_ytd):
 
     aug = [xtx[i][:] + [xty[i]] for i in range(k)]
     for i in range(k):
+        max_row = max(range(i, k), key=lambda r: abs(aug[r][i]))
+        if max_row != i:
+            aug[i], aug[max_row] = aug[max_row], aug[i]
         pivot = aug[i][i]
         if abs(pivot) < 1e-12:
             continue
@@ -188,10 +200,17 @@ def extract_details_and_corridor_insights(con):
             TRIM(REPLACE(details, CHR(160), ' ')) AS clean_details
         FROM requests
         WHERE details IS NOT NULL
-          AND LENGTH(TRIM(details)) > 0
-          AND service_code NOT IN ('Test01', 'SAMPLE', 'TEST', 'zTest1', 'S0081')
+          AND LENGTH(TRIM(REPLACE(details, CHR(160), ' '))) > 0
+          AND NOT is_test_request
         """
     ).fetchall()
+
+    def scrub_pii(text):
+        if not text:
+            return ""
+        s = re.sub(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}", "[EMAIL]", str(text))
+        s = re.sub(r"\b(?:\+?1[-.\s]?)?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}\b", "[PHONE]", s)
+        return s
 
     by_code_details = defaultdict(lambda: {
         "count_2025": 0,
@@ -207,8 +226,10 @@ def extract_details_and_corridor_insights(con):
     dgs_mass_closure_count = 0
 
     for scode, sdesc, agency, yr, ward, is_closed, res_hrs, text in details_rows:
+        cleaned_sdesc = clean_service_desc(sdesc)
+        scrubbed_text = scrub_pii(text)
         info = by_code_details[scode]
-        info["service_desc"] = sdesc
+        info["service_desc"] = cleaned_sdesc
         info["agency"] = agency
         if int(yr) == 2025:
             info["count_2025"] += 1
@@ -216,26 +237,19 @@ def extract_details_and_corridor_insights(con):
             info["count_2026"] += 1
         if is_closed:
             info["closed_count"] += 1
-        info["sample_notes"][text] += 1
-        distinct_notes[(scode, sdesc, agency, int(yr), text)] += 1
-        if "closed this request for any further action" in text.lower():
+        info["sample_notes"][scrubbed_text] += 1
+        distinct_notes[(scode, cleaned_sdesc, agency, int(yr), scrubbed_text)] += 1
+        if "closed this request for any further action" in scrubbed_text.lower():
             dgs_mass_closure_count += 1
 
         tokens = [
-            t for t in TOKEN_RE.findall(text.lower())
+            t for t in TOKEN_RE.findall(scrubbed_text.lower())
             if t not in STOPWORDS and not t.isdigit() and len(t) >= 3
         ]
         info["unigrams"].update(set(tokens))
         if len(tokens) >= 2:
             bis = {f"{tokens[i]} {tokens[i+1]}" for i in range(len(tokens) - 1)}
             info["bigrams"].update(bis)
-
-    def scrub_pii(text):
-        if not text:
-            return ""
-        s = re.sub(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}", "[EMAIL]", str(text))
-        s = re.sub(r"\b(?:\+?1[-.\s]?)?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}\b", "[PHONE]", s)
-        return s
 
     details_code_summary = []
     for scode, info in sorted(
@@ -245,7 +259,9 @@ def extract_details_and_corridor_insights(con):
     ):
         tot_d = info["count_2025"] + info["count_2026"]
         top_note, top_note_cnt = info["sample_notes"].most_common(1)[0]
-        safe_dominant = scrub_pii(top_note) if top_note_cnt >= 2 else "[Single-instance note redacted]"
+        safe_dominant = top_note if top_note_cnt >= 2 else "[Single-instance note redacted]"
+        top_terms = [w for w, c in info["unigrams"].most_common(8) if tot_d >= 2 and c >= 2]
+        top_phrases = [b for b, c in info["bigrams"].most_common(6) if tot_d >= 2 and c >= 2]
         details_code_summary.append({
             "service_code": scode,
             "service_desc": info["service_desc"],
@@ -256,8 +272,8 @@ def extract_details_and_corridor_insights(con):
             "closed_pct": round(info["closed_count"] / max(1, tot_d) * 100.0, 1),
             "dominant_note": safe_dominant,
             "dominant_note_count": top_note_cnt,
-            "top_terms": [w for w, _ in info["unigrams"].most_common(8)],
-            "top_phrases": [b for b, _ in info["bigrams"].most_common(6)],
+            "top_terms": top_terms,
+            "top_phrases": top_phrases,
         })
 
     distinct_notes_list = [
@@ -285,7 +301,7 @@ def extract_details_and_corridor_insights(con):
             WHERE req_year = 2026
               AND street_address IS NOT NULL
               AND LENGTH(TRIM(street_address)) >= 5
-              AND service_code NOT IN ('Test01', 'SAMPLE', 'TEST', 'zTest1', 'S0081')
+              AND NOT is_test_request
         )
         SELECT
             service_code,
@@ -324,23 +340,24 @@ def extract_details_and_corridor_insights(con):
 
 def run_analytics():
     t0 = time.time()
-    with open(CONFIG_JSON, "r", encoding="utf-8") as f:
-        config = json.load(f)
+    config = load_sentinel_config(BASE_DIR)
     ward_council = config.get("ward_councilmembers", {})
+    geo_hierarchy = build_geo_hierarchy(WARD_GEOJSON, ANC_GEOJSON, SMD_GEOJSON, ward_council)
 
     con = duckdb.connect(WAREHOUSE_DB, read_only=True)
     con.execute("SET TimeZone='America/New_York';")
 
     max_date_2026 = con.execute(
-        f"SELECT MAX(add_date) FROM requests WHERE req_year = 2026 AND service_code NOT IN {ADMIN_TEST_SQL_IN}"
+        "SELECT MAX(add_date) FROM requests WHERE req_year = 2026 AND NOT is_test_request"
     ).fetchone()[0]
     max_doy_2026 = con.execute(
-        f"SELECT MAX(req_doy) FROM requests WHERE req_year = 2026 AND service_code NOT IN {ADMIN_TEST_SQL_IN}"
+        "SELECT MAX(req_doy) FROM requests WHERE req_year = 2026 AND NOT is_test_request"
     ).fetchone()[0]
     d30_start_2026 = con.execute(
         f"SELECT CAST('{max_date_2026}' AS DATE) - INTERVAL 29 DAY"
     ).fetchone()[0].strftime("%Y-%m-%d")
     d30_min_doy = max(1, int(max_doy_2026) - 29)
+    actual_d30_days = max(1, int(max_doy_2026) - d30_min_doy + 1)
 
     n_days_2026_ytd = int(max_doy_2026)
     n_days_2025_ytd = int(max_doy_2026)
@@ -364,7 +381,7 @@ def run_analytics():
             COUNT(*) FILTER (WHERE req_year = 2026) AS c26,
             COUNT(*) FILTER (WHERE req_year = 2025) AS c25
         FROM requests
-        WHERE service_code NOT IN ('Test01', 'SAMPLE', 'TEST', 'zTest1', 'S0081')
+        WHERE NOT is_test_request
         GROUP BY service_code, service_desc
         ORDER BY service_code, c26 DESC, c25 DESC
         """
@@ -395,7 +412,7 @@ def run_analytics():
         f"""
         SELECT
             service_code,
-            ANY_VALUE(category) AS category,
+            MIN(category) AS category,
             MODE(agency) AS agency,
             COUNT(*) FILTER (WHERE req_year = 2026 AND req_doy <= {max_doy_2026}) AS c26_ytd,
             COUNT(*) FILTER (WHERE req_year = 2025 AND req_doy <= {max_doy_2026}) AS c25_ytd,
@@ -406,13 +423,13 @@ def run_analytics():
             ROUND(QUANTILE_CONT(resolution_hours, 0.90) FILTER (WHERE req_year = 2026 AND resolution_hours IS NOT NULL), 1) AS p90_res_hrs_26,
             ROUND(AVG(CASE WHEN sla_met THEN 100.0 ELSE 0.0 END) FILTER (WHERE req_year = 2026 AND sla_met IS NOT NULL), 1) AS sla_pct_26,
             COUNT(*) FILTER (WHERE req_year = 2026 AND NOT is_closed) AS open_26,
-            COUNT(*) FILTER (WHERE details IS NOT NULL AND LENGTH(TRIM(details)) > 0) AS details_cnt_all,
+            COUNT(*) FILTER (WHERE details IS NOT NULL AND LENGTH(TRIM(REPLACE(details, CHR(160), ' '))) > 0) AS details_cnt_all,
             ROUND(MEDIAN(resolution_hours) FILTER (WHERE req_year = 2026 AND req_doy <= {max_doy_2026} AND resolution_hours IS NOT NULL), 1) AS med_res_hrs_26_ytd,
             ROUND(MEDIAN(resolution_hours) FILTER (WHERE req_year = 2025 AND req_doy <= {max_doy_2026} AND resolution_hours IS NOT NULL), 1) AS med_res_hrs_25_ytd,
             ROUND(MEDIAN(resolution_hours) FILTER (WHERE req_year = 2026 AND req_doy BETWEEN {d30_min_doy} AND {max_doy_2026} AND resolution_hours IS NOT NULL), 1) AS med_res_hrs_26_30d,
             ROUND(MEDIAN(resolution_hours) FILTER (WHERE req_year = 2025 AND req_doy BETWEEN {d30_min_doy} AND {max_doy_2026} AND resolution_hours IS NOT NULL), 1) AS med_res_hrs_25_30d
         FROM requests
-        WHERE service_code NOT IN ('Test01', 'SAMPLE', 'TEST', 'zTest1', 'S0081')
+        WHERE NOT is_test_request
         GROUP BY service_code
         ORDER BY c26_ytd DESC, c25_full DESC
         """
@@ -427,7 +444,7 @@ def run_analytics():
             COUNT(*) AS cnt,
             MEDIAN(resolution_hours) AS med_res_hours
         FROM requests
-        WHERE service_code NOT IN ('Test01', 'SAMPLE', 'TEST', 'zTest1', 'S0081')
+        WHERE NOT is_test_request
         GROUP BY service_code, req_year, req_month
         ORDER BY service_code, req_year, req_month
         """
@@ -471,7 +488,7 @@ def run_analytics():
         rank_25 = rank_25_map.get(scode)
         rank_delta = (rank_25 - rank_26) if (rank_26 and rank_25) else None
         rr_ytd, yoy_pct, z_ytd = log_rate_ratio_and_z(c26_ytd, n_days_2026_ytd, c25_ytd, n_days_2025_ytd)
-        rr_30d, d30_pct, z_30d = log_rate_ratio_and_z(c26_30d, 30, c25_30d, 30)
+        rr_30d, d30_pct, z_30d = log_rate_ratio_and_z(c26_30d, actual_d30_days, c25_30d, actual_d30_days)
 
         all_queries.append({
             "service_code": scode,
@@ -533,7 +550,7 @@ def run_analytics():
             ROUND(MEDIAN(resolution_hours) FILTER (WHERE req_year = 2026 AND resolution_hours IS NOT NULL), 1) AS med_hrs,
             ROUND(AVG(CASE WHEN sla_met THEN 100.0 ELSE 0.0 END) FILTER (WHERE req_year = 2026 AND sla_met IS NOT NULL), 1) AS sla_pct
         FROM requests
-        WHERE service_code NOT IN {ADMIN_TEST_SQL_IN}
+        WHERE NOT is_test_request
         GROUP BY category
         """
     ).fetchall()
@@ -542,7 +559,7 @@ def run_analytics():
     categories_list = []
     for cat_name, c in cat_agg.items():
         _, yoy_pct, _ = log_rate_ratio_and_z(c["c26_ytd"], n_days_2026_ytd, c["c25_ytd"], n_days_2025_ytd)
-        _, d30_pct, _ = log_rate_ratio_and_z(c["c26_30d"], 30, c["c25_30d"], 30)
+        _, d30_pct, _ = log_rate_ratio_and_z(c["c26_30d"], actual_d30_days, c["c25_30d"], actual_d30_days)
         med_hrs, sla_pct = cat_sla_map.get(cat_name, (None, None))
         categories_list.append({
             "category": cat_name,
@@ -564,21 +581,21 @@ def run_analytics():
     city_kpi_row = con.execute(
         f"""
         SELECT
-            ROUND(MEDIAN(resolution_hours) FILTER (WHERE req_year = 2026 AND resolution_hours IS NOT NULL), 1) AS med_res_26,
-            ROUND(MEDIAN(resolution_hours) FILTER (WHERE req_year = 2025 AND resolution_hours IS NOT NULL), 1) AS med_res_25,
-            ROUND(AVG(CASE WHEN sla_met THEN 100.0 ELSE 0.0 END) FILTER (WHERE req_year = 2026 AND sla_met IS NOT NULL), 1) AS sla_26,
-            ROUND(AVG(CASE WHEN sla_met THEN 100.0 ELSE 0.0 END) FILTER (WHERE req_year = 2025 AND sla_met IS NOT NULL), 1) AS sla_25,
+            ROUND(MEDIAN(resolution_hours) FILTER (WHERE req_year = 2026 AND req_doy <= {max_doy_2026} AND resolution_hours IS NOT NULL), 1) AS med_res_26,
+            ROUND(MEDIAN(resolution_hours) FILTER (WHERE req_year = 2025 AND req_doy <= {max_doy_2026} AND resolution_hours IS NOT NULL), 1) AS med_res_25,
+            ROUND(AVG(CASE WHEN sla_met THEN 100.0 ELSE 0.0 END) FILTER (WHERE req_year = 2026 AND req_doy <= {max_doy_2026} AND sla_met IS NOT NULL), 1) AS sla_26,
+            ROUND(AVG(CASE WHEN sla_met THEN 100.0 ELSE 0.0 END) FILTER (WHERE req_year = 2025 AND req_doy <= {max_doy_2026} AND sla_met IS NOT NULL), 1) AS sla_25,
             COUNT(*) FILTER (WHERE req_year = 2026 AND NOT is_closed) AS open_26,
-            COUNT(*) FILTER (WHERE details IS NOT NULL AND LENGTH(TRIM(details)) > 0) AS details_all,
+            COUNT(*) FILTER (WHERE details IS NOT NULL AND LENGTH(TRIM(REPLACE(details, CHR(160), ' '))) > 0) AS details_all,
             COUNT(*) FILTER (WHERE req_year = 2026 AND req_doy BETWEEN {d30_min_doy} AND {max_doy_2026}) AS d30_26,
             COUNT(*) FILTER (WHERE req_year = 2025 AND req_doy BETWEEN {d30_min_doy} AND {max_doy_2026}) AS d30_25
         FROM requests
-        WHERE service_code NOT IN {ADMIN_TEST_SQL_IN}
+        WHERE NOT is_test_request
         """
     ).fetchone()
 
     _, city_yoy_pct, _ = log_rate_ratio_and_z(tot_26_ytd, n_days_2026_ytd, tot_25_ytd, n_days_2025_ytd)
-    _, city_d30_pct, _ = log_rate_ratio_and_z(city_kpi_row[6], 30, city_kpi_row[7], 30)
+    _, city_d30_pct, _ = log_rate_ratio_and_z(city_kpi_row[6], actual_d30_days, city_kpi_row[7], actual_d30_days)
 
     summary_top_payload = {
         "metadata": {
@@ -608,8 +625,7 @@ def run_analytics():
         "raw_descriptions": raw_descriptions_2026,
     }
 
-    with open(OUT_SUMMARY_TOP, "w", encoding="utf-8") as f:
-        json.dump(summary_top_payload, f, separators=(",", ":"))
+    atomic_write_json(OUT_SUMMARY_TOP, summary_top_payload, separators=(",", ":"))
     print(
         f"Wrote {OUT_SUMMARY_TOP} ({len(all_queries)} canonical service codes, "
         f"{len(raw_descriptions_2026)} distinct descriptions)"
@@ -649,7 +665,7 @@ def run_analytics():
                 COUNT(*) FILTER (WHERE req_year = 2026 AND NOT is_closed) AS open_cnt,
                 COUNT(DISTINCT mar_id) FILTER (WHERE req_year = 2026 AND mar_id IS NOT NULL) AS unique_addresses
             FROM requests
-            WHERE {geo_col} IS NOT NULL AND service_code NOT IN ('Test01', 'SAMPLE', 'TEST', 'zTest1', 'S0081')
+            WHERE {geo_col} IS NOT NULL AND NOT is_test_request
             GROUP BY {geo_col}
             """
         ).fetchall()
@@ -665,7 +681,7 @@ def run_analytics():
                 COUNT(*) FILTER (WHERE req_year = 2025 AND req_doy BETWEEN {d30_min_doy} AND {max_doy_2026}) AS c25_30d,
                 COUNT(*) FILTER (WHERE req_year = 2026 AND NOT is_closed) AS open_cnt
             FROM requests
-            WHERE {geo_col} IS NOT NULL AND service_code NOT IN ('Test01', 'SAMPLE', 'TEST', 'zTest1', 'S0081')
+            WHERE {geo_col} IS NOT NULL AND NOT is_test_request
             GROUP BY {geo_col}, service_code
             """
         ).fetchall()
@@ -679,7 +695,7 @@ def run_analytics():
             g_id = str(row[0])
             _, c26_ytd, c25_ytd, c25_full, c26_30d, c25_30d, med_hrs, sla_pct, open_cnt, uniq_addr = row
             _, yoy_pct, _ = log_rate_ratio_and_z(c26_ytd, n_days_2026_ytd, c25_ytd, n_days_2025_ytd)
-            _, d30_pct, _ = log_rate_ratio_and_z(c26_30d, 30, c25_30d, 30)
+            _, d30_pct, _ = log_rate_ratio_and_z(c26_30d, actual_d30_days, c25_30d, actual_d30_days)
 
             code_list = by_geo[g_id]
             top_by_vol = sorted(code_list, key=lambda x: x[1], reverse=True)
@@ -705,7 +721,7 @@ def run_analytics():
                 city_sh = city_code_share.get(scode, 0.0)
                 lq = round(local_share / city_sh, 2) if city_sh > 0 else 1.0
                 rr_s, yoy_s, z_s = log_rate_ratio_and_z(sc26, n_days_2026_ytd, sc25, n_days_2025_ytd)
-                _, d30_s, _ = log_rate_ratio_and_z(sd30_26, 30, sd30_25, 30)
+                _, d30_s, _ = log_rate_ratio_and_z(sd30_26, actual_d30_days, sd30_25, actual_d30_days)
 
                 item = {
                     "service_code": scode,
@@ -729,8 +745,8 @@ def run_analytics():
                 per_code_map[scode] = {
                     "c26": sc26,
                     "c25": sc25,
-                    "yoy_pct": yoy_s if sc25 >= 5 else 0.0,
-                    "d30_pct": d30_s if sd30_25 >= 3 else 0.0,
+                    "yoy_pct": yoy_s if sc25 >= 5 else None,
+                    "d30_pct": d30_s if sd30_25 >= 3 else None,
                     "lq": lq,
                     "open_pct": round(sop / max(1, sc26) * 100.0, 1) if sc26 > 0 else 0.0,
                 }
@@ -744,7 +760,7 @@ def run_analytics():
                 c_city_sh = city_cat_share.get(cname, 0.0)
                 c_lq = round(c_share / c_city_sh, 2) if c_city_sh > 0 else 1.0
                 _, c_yoy, _ = log_rate_ratio_and_z(cm["c26"], n_days_2026_ytd, cm["c25"], n_days_2025_ytd)
-                _, c_d30, _ = log_rate_ratio_and_z(cm["d30_26"], 30, cm["d30_25"], 30)
+                _, c_d30, _ = log_rate_ratio_and_z(cm["d30_26"], actual_d30_days, cm["d30_25"], actual_d30_days)
                 cat_breakdown[cname] = {
                     "c26": cm["c26"],
                     "c25": cm["c25"],
@@ -754,11 +770,22 @@ def run_analytics():
                     "open_pct": round(cm["open"] / max(1, cm["c26"]) * 100.0, 1) if cm["c26"] > 0 else 0.0,
                 }
 
-            ward_num = g_id if geo_col == "ward" else (re.match(r"^([1-8])", g_id).group(1) if re.match(r"^([1-8])", g_id) else "")
+            if geo_col == "ward":
+                ward_num = g_id
+                wards_list = [g_id]
+            elif geo_col == "anc":
+                anc_meta = geo_hierarchy["ancs"].get(g_id, {})
+                ward_num = anc_meta.get("ward") or (re.match(r"^([1-8])", g_id).group(1) if re.match(r"^([1-8])", g_id) else "")
+                wards_list = anc_meta.get("wards") or ([ward_num] if ward_num else [])
+            else:
+                ward_num = geo_hierarchy["smd_ward"].get(g_id) or (re.match(r"^([1-8])", g_id).group(1) if re.match(r"^([1-8])", g_id) else "")
+                wards_list = [ward_num] if ward_num else []
+
             profiles[g_id] = {
                 "id": g_id,
                 "ward": ward_num,
-                "councilmember": ward_council.get(str(ward_num), ""),
+                "wards": wards_list,
+                "councilmember": " / ".join(ward_council.get(str(w), "") for w in wards_list if ward_council.get(str(w))) or ward_council.get(str(ward_num), ""),
                 "count_2026_ytd": int(c26_ytd),
                 "count_2025_ytd": int(c25_ytd),
                 "count_2025_full": int(c25_full),
@@ -808,8 +835,7 @@ def run_analytics():
             if not is_test_code(q["service_code"], q.get("service_desc", ""))
         ],
     }
-    with open(OUT_GEOGRAPHY, "w", encoding="utf-8") as f:
-        json.dump(geography_payload, f, separators=(",", ":"))
+    atomic_write_json(OUT_GEOGRAPHY, geography_payload, separators=(",", ":"))
     print(f"Wrote {OUT_GEOGRAPHY} ({len(ordered_wards)} Wards, {len(ordered_ancs)} ANCs, {len(ordered_smds)} SMDs)")
 
     # =========================================================================
@@ -874,7 +900,7 @@ def run_analytics():
             CAST(add_date AS VARCHAR) AS dt,
             COUNT(*) AS cnt
         FROM requests
-        WHERE service_code NOT IN ('Test01', 'SAMPLE', 'TEST', 'zTest1', 'S0081')
+        WHERE NOT is_test_request
           AND ((req_year = 2025) OR (req_year = 2026 AND req_doy <= {max_doy_2026}))
         GROUP BY service_code, add_date
         """
@@ -903,7 +929,7 @@ def run_analytics():
             continue
 
         rr_ytd, pct_ytd, z_ytd = log_rate_ratio_and_z(c26_ytd, n_days_2026_ytd, c25_ytd, n_days_2025_ytd)
-        rr_30d, pct_30d, z_30d = log_rate_ratio_and_z(c26_30d, 30, c25_30d, 30)
+        rr_30d, pct_30d, z_30d = log_rate_ratio_and_z(c26_30d, actual_d30_days, c25_30d, actual_d30_days)
         accel_ratio = round(rr_30d / max(0.1, rr_ytd), 2)
 
         cnt_map = code_date_cnt[scode]
@@ -970,27 +996,25 @@ def run_analytics():
         else:
             status = "STABLE"
 
-        ytd_d26 = to_days(q.get("median_res_hours_2026_ytd"))
-        ytd_d25 = to_days(q.get("median_res_hours_2025_ytd"))
-        if ytd_d25 is not None and ytd_d26 is not None:
-            if ytd_d25 > 0:
-                ytd_res_pct = round(((ytd_d26 - ytd_d25) / ytd_d25) * 100.0, 1)
-            elif ytd_d26 == 0:
-                ytd_res_pct = 0.0
-            else:
-                ytd_res_pct = None
+        ytd_h26 = q.get("median_res_hours_2026_ytd")
+        ytd_h25 = q.get("median_res_hours_2025_ytd")
+        ytd_d26 = to_days(ytd_h26)
+        ytd_d25 = to_days(ytd_h25)
+        if ytd_h25 is not None and ytd_h26 is not None and float(ytd_h25) >= 1.0:
+            ytd_res_pct = round(((float(ytd_h26) - float(ytd_h25)) / float(ytd_h25)) * 100.0, 1)
+        elif ytd_h25 == 0 and ytd_h26 == 0:
+            ytd_res_pct = 0.0
         else:
             ytd_res_pct = None
 
-        d30_d26 = to_days(q.get("median_res_hours_2026_30d"))
-        d30_d25 = to_days(q.get("median_res_hours_2025_30d"))
-        if d30_d25 is not None and d30_d26 is not None:
-            if d30_d25 > 0:
-                d30_res_pct = round(((d30_d26 - d30_d25) / d30_d25) * 100.0, 1)
-            elif d30_d26 == 0:
-                d30_res_pct = 0.0
-            else:
-                d30_res_pct = None
+        d30_h26 = q.get("median_res_hours_2026_30d")
+        d30_h25 = q.get("median_res_hours_2025_30d")
+        d30_d26 = to_days(d30_h26)
+        d30_d25 = to_days(d30_h25)
+        if d30_h25 is not None and d30_h26 is not None and float(d30_h25) >= 1.0:
+            d30_res_pct = round(((float(d30_h26) - float(d30_h25)) / float(d30_h25)) * 100.0, 1)
+        elif d30_h25 == 0 and d30_h26 == 0:
+            d30_res_pct = 0.0
         else:
             d30_res_pct = None
 
@@ -1054,7 +1078,7 @@ def run_analytics():
             MEDIAN(resolution_hours) AS med_res_hours
         FROM requests
         WHERE req_doy <= {max_doy_2026}
-          AND service_code NOT IN ('Test01', 'SAMPLE', 'TEST', 'zTest1', 'S0081')
+          AND NOT is_test_request
         GROUP BY service_code, req_year, wk
         """
     ).fetchall()
@@ -1117,40 +1141,11 @@ def run_analytics():
                 weekly_weather["snow_2026"][idx] = float(s_sum)
                 weekly_weather["temp_2026"][idx] = float(t_avg)
 
-    # Build complete Geographic Subset Trends for Citywide, Wards, ANCs, and SMDs
+    # Authoritative Geographic Hierarchy from 2022 Ward x 2023 ANC/SMD polygons
     print("Computing geographic subset trends (Citywide, Wards, ANCs, SMDs)...")
-    hierarchy_rows = con.execute(
-        """
-        SELECT DISTINCT ward, anc, smd
-        FROM requests
-        WHERE ward IS NOT NULL AND anc IS NOT NULL AND smd IS NOT NULL
-        ORDER BY ward, anc, smd
-        """
-    ).fetchall()
-
-    ward_anc_map = defaultdict(set)
-    anc_smd_map = defaultdict(set)
-    anc_ward_map = {}
-    for w, a, s in hierarchy_rows:
-        ward_anc_map[str(w)].add(str(a))
-        anc_smd_map[str(a)].add(str(s))
-        anc_ward_map[str(a)] = str(w)
-
     hierarchy = {
-        "wards": {
-            str(w): {
-                "name": f"Ward {w} • {ward_council.get(str(w), '')}".strip(" •"),
-                "ancs": sorted(ward_anc_map[str(w)])
-            }
-            for w in range(1, 9)
-        },
-        "ancs": {
-            a: {
-                "ward": anc_ward_map.get(a, ""),
-                "smds": sorted(anc_smd_map[a])
-            }
-            for a in sorted(anc_smd_map.keys())
-        }
+        "wards": geo_hierarchy["wards"],
+        "ancs": geo_hierarchy["ancs"],
     }
 
     def query_geo_level(col_name, having_clause):
@@ -1169,7 +1164,7 @@ def run_analytics():
                 ROUND(MEDIAN(resolution_hours) FILTER (WHERE req_year = 2026 AND req_doy BETWEEN {d30_min_doy} AND {max_doy_2026} AND resolution_hours IS NOT NULL), 1) AS m26_30d,
                 ROUND(MEDIAN(resolution_hours) FILTER (WHERE req_year = 2025 AND req_doy BETWEEN {d30_min_doy} AND {max_doy_2026} AND resolution_hours IS NOT NULL), 1) AS m25_30d
             FROM requests
-            WHERE {col_name} IS NOT NULL AND service_code NOT IN ('Test01', 'SAMPLE', 'TEST', 'zTest1', 'S0081')
+            WHERE {col_name} IS NOT NULL AND NOT is_test_request
             GROUP BY {col_name}, service_code
             HAVING {having_clause}
             ORDER BY {col_name}, c26_ytd DESC, c25_ytd DESC
@@ -1210,8 +1205,8 @@ def run_analytics():
             dt25 = to_days(dm25)
             cpct = calc_pct(c26, c25)
             dpct = calc_pct(d26, d25)
-            tpct = calc_pct(t26, t25)
-            dtpct = calc_pct(dt26, dt25)
+            tpct = calc_pct(m26, m25) if (m25 is not None and float(m25) >= 1.0) else (0.0 if m25 == 0 and m26 == 0 else None)
+            dtpct = calc_pct(dm26, dm25) if (dm25 is not None and float(dm25) >= 1.0) else (0.0 if dm25 == 0 and dm26 == 0 else None)
             geo_data[key].append([
                 scode, int(c26), int(c25), cpct, t26, t25, tpct, int(d26), int(d25), dpct, dt26, dt25, dtpct
             ])
@@ -1274,8 +1269,7 @@ def run_analytics():
         "monthly_trajectories": monthly_trajectories,
         "geo_trends": geo_trends,
     }
-    with open(OUT_EMERGING, "w", encoding="utf-8") as f:
-        json.dump(emerging_payload, f, separators=(",", ":"))
+    atomic_write_json(OUT_EMERGING, emerging_payload, separators=(",", ":"))
     print(f"Wrote {OUT_EMERGING} ({len(emerging_items)} evaluated service codes)")
 
     # =========================================================================
@@ -1328,12 +1322,12 @@ def run_analytics():
             COUNT(*) FILTER (WHERE req_year = 2025 AND req_doy <= {max_doy_2026}) AS c25_ytd,
             ROUND(MEDIAN(resolution_hours) FILTER (WHERE req_year = 2026 AND resolution_hours IS NOT NULL), 1) AS med_res_26,
             ROUND(QUANTILE_CONT(resolution_hours, 0.90) FILTER (WHERE req_year = 2026 AND resolution_hours IS NOT NULL), 1) AS p90_res_26,
-            ROUND(AVG(CASE WHEN sla_met THEN 100.0 ELSE 0.0 END) FILTER (WHERE req_year = 2026 AND sla_met IS NOT NULL), 1) AS sla_26,
-            ROUND(AVG(CASE WHEN sla_met THEN 100.0 ELSE 0.0 END) FILTER (WHERE req_year = 2025 AND sla_met IS NOT NULL), 1) AS sla_25,
+            ROUND(AVG(CASE WHEN sla_met THEN 100.0 ELSE 0.0 END) FILTER (WHERE req_year = 2026 AND req_doy <= {max_doy_2026} AND sla_met IS NOT NULL), 1) AS sla_26,
+            ROUND(AVG(CASE WHEN sla_met THEN 100.0 ELSE 0.0 END) FILTER (WHERE req_year = 2025 AND req_doy <= {max_doy_2026} AND sla_met IS NOT NULL), 1) AS sla_25,
             COUNT(*) FILTER (WHERE req_year = 2026 AND NOT is_closed) AS open_26,
             COUNT(*) FILTER (WHERE req_year = 2026 AND NOT is_closed AND req_doy <= {max_doy_2026 - 30}) AS aged_open_30d
         FROM requests
-        WHERE service_code NOT IN ('Test01', 'SAMPLE', 'TEST', 'zTest1', 'S0081')
+        WHERE NOT is_test_request
         GROUP BY agency
         HAVING c26_ytd >= 20 OR c25_ytd >= 20
         ORDER BY c26_ytd DESC
@@ -1366,7 +1360,7 @@ def run_analytics():
             COUNT(*) FILTER (WHERE req_year = 2025 AND req_doy <= {max_doy_2026}) AS c25
         FROM requests
         WHERE req_year IN (2025, 2026)
-          AND service_code NOT IN ('Test01', 'SAMPLE', 'TEST', 'zTest1', 'S0081')
+          AND NOT is_test_request
         GROUP BY req_isodow
         ORDER BY req_isodow
         """
@@ -1386,7 +1380,7 @@ def run_analytics():
             COUNT(*) FILTER (WHERE req_year = 2025 AND req_doy <= {max_doy_2026}) AS c25
         FROM requests
         WHERE req_year IN (2025, 2026)
-          AND service_code NOT IN ('Test01', 'SAMPLE', 'TEST', 'zTest1', 'S0081')
+          AND NOT is_test_request
         GROUP BY req_hour
         ORDER BY req_hour
         """
@@ -1411,7 +1405,7 @@ def run_analytics():
             WHERE req_year = 2026
               AND mar_id IS NOT NULL
               AND mar_id > 0
-              AND service_code NOT IN ('Test01', 'SAMPLE', 'TEST', 'zTest1', 'S0081')
+              AND NOT is_test_request
             GROUP BY mar_id, service_code
             HAVING COUNT(*) >= 5
         )
@@ -1454,7 +1448,7 @@ def run_analytics():
               AND mar_id IS NOT NULL
               AND mar_id > 0
               AND ward IS NOT NULL
-              AND service_code NOT IN ('Test01', 'SAMPLE', 'TEST', 'zTest1', 'S0081')
+              AND NOT is_test_request
             GROUP BY mar_id, ward, service_code
             HAVING COUNT(*) >= 5
         )
@@ -1495,8 +1489,7 @@ def run_analytics():
         },
     }
 
-    with open(OUT_PATTERNS, "w", encoding="utf-8") as f:
-        json.dump(patterns_payload, f, separators=(",", ":"))
+    atomic_write_json(OUT_PATTERNS, patterns_payload, separators=(",", ":"))
     print(f"Wrote {OUT_PATTERNS}")
 
     con.close()

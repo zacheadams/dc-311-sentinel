@@ -47,6 +47,8 @@ def build_tables():
     meta = summary["metadata"]
     cutoff_dt = datetime.strptime(meta["cutoff_date"], "%Y-%m-%d")
     cutoff_short = f"{cutoff_dt.strftime('%b')} {cutoff_dt.day}"
+    cutoff_month = cutoff_dt.month
+    cutoff_month_short = cutoff_dt.strftime("%b")
     queries = summary["service_queries"]
     categories = summary["categories"]
     wards = geo["wards"]
@@ -452,6 +454,8 @@ def build_tables():
   <script>
     const QUERIES = {safe_json_for_script(interactive_queries)};
     const CATEGORIES = {safe_json_for_script(categories)};
+    const CUTOFF_MONTH = {cutoff_month};
+    const CUTOFF_MONTH_SHORT = {json.dumps(cutoff_month_short)};
     const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
     let queryChart = null;
@@ -556,8 +560,8 @@ def build_tables():
           labels: MONTHS,
           datasets: [
             {{
-              label: '2026 Monthly Requests (Jan-Nov)',
-              data: q.m26.slice(0, 11).concat([null]),
+              label: `2026 Monthly Requests (Jan-${{CUTOFF_MONTH_SHORT}})`,
+              data: (q.m26 || []).slice(0, CUTOFF_MONTH).concat(Array(Math.max(0, 12 - CUTOFF_MONTH)).fill(null)),
               borderColor: colors.c2026,
               backgroundColor: colors.c2026,
               borderWidth: 2.5,

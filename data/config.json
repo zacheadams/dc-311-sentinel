@@ -1,4 +1,13 @@
 {
+  "years_config": {
+    "baseline_year": 2025,
+    "current_year": 2026,
+    "active_display_years": [2025, 2026],
+    "arcgis_layers": {
+      "2025": 18,
+      "2026": 21
+    }
+  },
   "ward_councilmembers": {
     "1": "Brianne Nadeau",
     "2": "Brooke Pinto",
@@ -44,6 +53,7 @@
       "category": "Streets, Sidewalks & Signals",
       "keywords": [
         "Traffic Lights",
+        "Traffic Signal",
         "Roadway",
         "Pothole",
         "Sidewalk Repair",
@@ -52,6 +62,7 @@
         "Alley Repair",
         "Bus Stop",
         "Bus and Streetcar",
+        "Bus/Rail",
         "Curb and Gutter",
         "Exterior Lighting",
         "External Lighting"
@@ -139,7 +150,8 @@
       "keywords": [
         "DMV",
         "Ticket Ombudsman",
-        "LIHEAP"
+        "LIHEAP",
+        "ATEquity"
       ]
     },
     {

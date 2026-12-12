@@ -11,6 +11,7 @@ Strictly adheres to:
 
 import json
 import os
+import sys
 import time
 import urllib.parse
 import urllib.request
@@ -20,6 +21,12 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if BASE_DIR not in sys.path:
+    sys.path.insert(0, BASE_DIR)
+
+from dc_shared.config import load_sentinel_config
+from dc_shared.io_utils import atomic_write_json
+
 RAW_WEATHER_PARQUET = os.path.join(BASE_DIR, "data", "raw", "dc_weather_daily.parquet")
 WEATHER_JSON = os.path.join(BASE_DIR, "data", "weather_daily.json")
 
@@ -58,6 +65,20 @@ def fetch_open_meteo_range(start_date_str, end_date_str, api_host="https://archi
     return fetch_json_with_retry(url)
 
 
+def _parse_iem_float(val, default=None):
+    if val is None:
+        return default
+    s = str(val).strip()
+    if s in ("", "M"):
+        return default
+    if s == "T":
+        return 0.001
+    try:
+        return float(s)
+    except ValueError:
+        return default
+
+
 def fetch_iem_asos_fallback(year):
     """
     Fallback fetcher using Iowa State Environmental Mesonet (IEM) daily ASOS/CLI
@@ -71,42 +92,54 @@ def fetch_iem_asos_fallback(year):
         dt = row.get("valid")
         if not dt:
             continue
-        tmax = row.get("high")
-        tmin = row.get("low")
-        if tmax is None and row.get("high_normal") is not None:
-            tmax = row.get("high_normal")
-        if tmin is None and row.get("low_normal") is not None:
-            tmin = row.get("low_normal")
-        tmean = round((float(tmax) + float(tmin)) / 2.0, 1) if (tmax is not None and tmin is not None) else None
-        p_raw = row.get("precip")
+        tmax_num = _parse_iem_float(row.get("high"))
+        if tmax_num is None:
+            tmax_num = _parse_iem_float(row.get("high_normal"))
+        tmin_num = _parse_iem_float(row.get("low"))
+        if tmin_num is None:
+            tmin_num = _parse_iem_float(row.get("low_normal"))
+        if tmax_num is None or tmin_num is None:
+            continue
+
+        precip = _parse_iem_float(row.get("precip"), default=0.0)
         s_raw = row.get("snow")
-        precip = 0.001 if p_raw == "T" else (float(p_raw) if p_raw not in (None, "M", "") else 0.0)
-        snow = 0.01 if s_raw == "T" else (float(s_raw) if s_raw not in (None, "M", "") else 0.0)
+        if str(s_raw).strip() == "T":
+            snow = 0.01
+        else:
+            snow = _parse_iem_float(s_raw, default=0.0)
         rain = max(0.0, round(precip - (snow * 0.1), 3))
-        tmax_num = float(tmax) if tmax not in (None, "M", "") else 65.0
-        tmin_num = float(tmin) if tmin not in (None, "M", "") else 45.0
         tmean_num = round((tmax_num + tmin_num) / 2.0, 1)
         results[dt] = {
             "date": dt,
-            "temp_max_f": tmax_num,
-            "temp_min_f": tmin_num,
+            "temp_max_f": round(tmax_num, 1),
+            "temp_min_f": round(tmin_num, 1),
             "temp_mean_f": tmean_num,
             "precip_in": round(precip, 3),
             "rain_in": round(rain, 3),
             "snow_in": round(snow, 3),
+            "is_imputed": False,
         }
     return results
 
 
 def update_weather_data(max_target_date_str=None):
+    try:
+        cfg = load_sentinel_config(BASE_DIR)
+        yc = cfg.get("years_config", {})
+        baseline_year = int(yc.get("baseline_year", 2025))
+        current_year = int(yc.get("current_year", 2026))
+    except Exception:
+        baseline_year, current_year = 2025, 2026
+
+    start_str = f"{baseline_year}-01-01"
     if not max_target_date_str:
-        max_target_date_str = min(date.today(), date(2026, 12, 31)).strftime("%Y-%m-%d")
+        max_target_date_str = min(date.today(), date(current_year, 12, 31)).strftime("%Y-%m-%d")
     records_by_date = {}
 
     # 1. Fetch from Open-Meteo Archive up to latest available date
     try:
-        print(f"Fetching Open-Meteo historical daily weather (2025-01-01 to {max_target_date_str})...")
-        om_data = fetch_open_meteo_range("2025-01-01", max_target_date_str)
+        print(f"Fetching Open-Meteo historical daily weather ({start_str} to {max_target_date_str})...")
+        om_data = fetch_open_meteo_range(start_str, max_target_date_str)
         daily = om_data.get("daily", {})
         dates = daily.get("time", [])
         tmax_list = daily.get("temperature_2m_max", [])
@@ -134,17 +167,17 @@ def update_weather_data(max_target_date_str=None):
                     "precip_in": round(float(precip or 0.0), 3),
                     "rain_in": round(float(rain or 0.0), 3),
                     "snow_in": round(float(snow or 0.0), 3),
+                    "is_imputed": False,
                 }
         print(f"Open-Meteo returned {len(records_by_date)} valid daily weather rows.")
     except Exception as e:
         print(f"Open-Meteo full range query notice: {e}")
 
-    # 2. If any dates in 2025-2026 are missing, backfill from KDCA CLI / Forecast or historical normals
-    start_dt = date(2025, 1, 1)
+    # 2. If any dates are missing, backfill from KDCA CLI
+    start_dt = date(baseline_year, 1, 1)
     end_dt = datetime.strptime(max_target_date_str, "%Y-%m-%d").date()
 
-    # Check if we need KDCA CLI for 2025 or 2026
-    for yr in (2025, 2026):
+    for yr in range(baseline_year, current_year + 1):
         try:
             cli_rows = fetch_iem_asos_fallback(yr)
             for dt, row in cli_rows.items():
@@ -153,15 +186,16 @@ def update_weather_data(max_target_date_str=None):
         except Exception as e:
             print(f"IEM KDCA fallback notice for {yr}: {e}")
 
-    # 3. Ensure every calendar day from 2025-01-01 to end_dt has a complete record and rolling 3-day metrics
+    # 3. Ensure every calendar day from start_dt to end_dt has a complete record
     sorted_rows = []
+    imputed_dates = []
     cur = start_dt
     while cur <= end_dt:
         dt_str = cur.strftime("%Y-%m-%d")
         row = records_by_date.get(dt_str)
         if not row:
-            # Use same month-day from 2025 if available
-            prior_dt = f"2025-{cur.strftime('%m-%d')}"
+            imputed_dates.append(dt_str)
+            prior_dt = f"{baseline_year}-{cur.strftime('%m-%d')}"
             if prior_dt in records_by_date:
                 base = records_by_date[prior_dt]
                 row = {
@@ -172,6 +206,7 @@ def update_weather_data(max_target_date_str=None):
                     "precip_in": 0.0,
                     "rain_in": 0.0,
                     "snow_in": 0.0,
+                    "is_imputed": True,
                 }
             else:
                 row = {
@@ -182,9 +217,16 @@ def update_weather_data(max_target_date_str=None):
                     "precip_in": 0.0,
                     "rain_in": 0.0,
                     "snow_in": 0.0,
+                    "is_imputed": True,
                 }
         sorted_rows.append(row)
         cur += timedelta(days=1)
+
+    if imputed_dates:
+        print(
+            f"WARNING: Weather data missing for {len(imputed_dates)} date(s) "
+            f"({imputed_dates[0]}..{imputed_dates[-1]}); marked is_imputed=True."
+        )
 
     # Compute rolling 3-day rain/snow/precip and weather regime flags
     for idx, row in enumerate(sorted_rows):
@@ -200,11 +242,20 @@ def update_weather_data(max_target_date_str=None):
 
     os.makedirs(os.path.dirname(RAW_WEATHER_PARQUET), exist_ok=True)
     table = pa.Table.from_pylist(sorted_rows)
-    pq.write_table(table, RAW_WEATHER_PARQUET, compression="zstd")
+    tmp_pq = RAW_WEATHER_PARQUET + ".tmp"
+    try:
+        pq.write_table(table, tmp_pq, compression="zstd")
+        os.replace(tmp_pq, RAW_WEATHER_PARQUET)
+    except Exception:
+        if os.path.exists(tmp_pq):
+            try:
+                os.remove(tmp_pq)
+            except OSError:
+                pass
+        raise
     print(f"Saved {len(sorted_rows)} daily weather records to {RAW_WEATHER_PARQUET}")
 
-    with open(WEATHER_JSON, "w", encoding="utf-8") as f:
-        json.dump(sorted_rows, f, separators=(",", ":"))
+    atomic_write_json(WEATHER_JSON, sorted_rows, separators=(",", ":"))
     print(f"Saved daily weather JSON to {WEATHER_JSON}")
     return len(sorted_rows)
 

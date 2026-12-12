@@ -476,13 +476,13 @@ COMMON_CSS = """    @font-face {
 
 
 def safe_json_for_script(obj):
-    import json
-    return (
-        json.dumps(obj)
-        .replace("</", "<\\/")
-        .replace("\u2028", "\\u2028")
-        .replace("\u2029", "\\u2029")
-    )
+    import os
+    import sys
+    base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    if base_dir not in sys.path:
+        sys.path.insert(0, base_dir)
+    from dc_shared.ui_helpers import safe_json_for_script as _shared_safe_json
+    return _shared_safe_json(obj)
 
 
 def render_footer():
@@ -493,6 +493,7 @@ def render_footer():
 
 
 def render_nav(active_page, subtitle="Keeping track of a lot more than just bulk trash.", extra_buttons=""):
+    from html import escape
     pages = [
         ("index.html", "Index"),
         ("map.html", "Map"),
@@ -508,7 +509,7 @@ def render_nav(active_page, subtitle="Keeping track of a lot more than just bulk
     return f"""  <nav class="site-nav">
     <div class="nav-brand">
       <a href="index.html" class="nav-title">DC 311 Sentinel Monitoring System</a>
-      <span class="nav-subtitle">{subtitle}</span>
+      <span class="nav-subtitle">{escape(subtitle)}</span>
     </div>
     <div class="nav-links">
       {links_joined}
@@ -529,9 +530,16 @@ COMMON_THEME_AND_SORT_JS = """  <script>
     }
 
     // Theme Management
+    function safeGetStorage(key) {
+      try { return localStorage.getItem(key); } catch (_) { return null; }
+    }
+    function safeSetStorage(key, val) {
+      try { localStorage.setItem(key, val); } catch (_) {}
+    }
+
     let currentTheme = 'light';
-    const savedTheme = localStorage.getItem('dc_311_sentinel_theme');
-    if (savedTheme) {
+    const savedTheme = safeGetStorage('dc_311_sentinel_theme');
+    if (savedTheme === 'dark' || savedTheme === 'light') {
       currentTheme = savedTheme;
     } else if (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) {
       currentTheme = 'dark';
@@ -544,7 +552,7 @@ COMMON_THEME_AND_SORT_JS = """  <script>
       const nextTheme = currentTheme === 'dark' ? 'light' : 'dark';
       currentTheme = nextTheme;
       document.documentElement.setAttribute('data-theme', nextTheme);
-      localStorage.setItem('dc_311_sentinel_theme', nextTheme);
+      safeSetStorage('dc_311_sentinel_theme', nextTheme);
       const btn = document.getElementById('theme-toggle-btn');
       if (btn) btn.innerText = nextTheme === 'dark' ? 'Theme: Dark' : 'Theme: Light';
       if (typeof window.onThemeChange === 'function') {
@@ -628,7 +636,7 @@ COMMON_THEME_AND_SORT_JS = """  <script>
         const cells = Array.from(row.querySelectorAll('th, td'));
         return cells.map(c => {
           let val = c.innerText.replace(/\\s+/g, ' ').trim();
-          if (/^[=@\\t\\r]/.test(val)) val = "'" + val;
+          if (/^[=@\\t\\r]|^[+-](?!\\d+(\\.\\d+)?%?$)/.test(val)) val = "'" + val;
           return '"' + val.replace(/"/g, '""') + '"';
         }).join(',');
       });
