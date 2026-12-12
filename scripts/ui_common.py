@@ -9,51 +9,34 @@ Strictly adheres to Agents.md:
 - Strictly zero emojis anywhere
 """
 
-COMMON_HEAD_FONTS = """  <!-- Self-hosted IBM Plex Mono (loaded via @font-face in CSS) -->"""
+import os
+import sys
+from datetime import datetime
+from html import escape
 
-COMMON_CSS = """    @font-face {
-      font-family: 'IBM Plex Mono';
-      font-style: normal;
-      font-weight: 400;
-      font-display: swap;
-      src: url('assets/fonts/IBMPlexMono-Regular.woff2') format('woff2');
-    }
-    @font-face {
-      font-family: 'IBM Plex Mono';
-      font-style: italic;
-      font-weight: 400;
-      font-display: swap;
-      src: url('assets/fonts/IBMPlexMono-Italic.woff2') format('woff2');
-    }
-    @font-face {
-      font-family: 'IBM Plex Mono';
-      font-style: normal;
-      font-weight: 500;
-      font-display: swap;
-      src: url('assets/fonts/IBMPlexMono-Medium.woff2') format('woff2');
-    }
-    @font-face {
-      font-family: 'IBM Plex Mono';
-      font-style: normal;
-      font-weight: 600;
-      font-display: swap;
-      src: url('assets/fonts/IBMPlexMono-SemiBold.woff2') format('woff2');
-    }
-    @font-face {
-      font-family: 'IBM Plex Mono';
-      font-style: normal;
-      font-weight: 700;
-      font-display: swap;
-      src: url('assets/fonts/IBMPlexMono-Bold.woff2') format('woff2');
-    }
-    @font-face {
-      font-family: 'IBM Plex Mono';
-      font-style: normal;
-      font-weight: 800;
-      font-display: swap;
-      src: url('assets/fonts/IBMPlexMono-Bold.woff2') format('woff2');
-    }
+_BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if _BASE_DIR not in sys.path:
+    sys.path.insert(0, _BASE_DIR)
 
+from dc_shared.ui_helpers import (  # noqa: E402
+    BASE_RESET_CSS,
+    FONT_FACE_CSS,
+    FOOTER_CSS,
+    NAV_CSS,
+    PRINT_BASE_CSS,
+    SAFE_STORAGE_JS,
+    render_theme_init_script,
+    safe_json_for_script as _shared_safe_json,
+)
+
+COMMON_HEAD_FONTS = (
+    "  <!-- Self-hosted IBM Plex Mono (loaded via @font-face in CSS) -->\n"
+    + render_theme_init_script("dc_311_sentinel_theme")
+)
+
+COMMON_CSS = "\n".join([
+    FONT_FACE_CSS,
+    """
     :root {
       --font-mono: 'IBM Plex Mono', monospace;
 
@@ -104,19 +87,9 @@ COMMON_CSS = """    @font-face {
       --card-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
       --badge-bg: rgba(56, 189, 248, 0.12);
       --badge-border: rgba(56, 189, 248, 0.3);
-    }
-
-    *, *::before, *::after {
-      box-sizing: border-box;
-      margin: 0;
-      padding: 0;
-      font-family: inherit;
-    }
-
-    input, button, select, textarea, optgroup {
-      font-family: var(--font-mono) !important;
-    }
-
+    }""",
+    BASE_RESET_CSS,
+    """
     body {
       background-color: var(--bg-page);
       color: var(--text-main);
@@ -129,91 +102,9 @@ COMMON_CSS = """    @font-face {
     .kw-surge { color: var(--surge-color); font-weight: 700; }
     .kw-decline { color: var(--decline-color); font-weight: 700; }
     .kw-combined { color: var(--combined-color); font-weight: 700; }
-    .kw-warn { color: var(--warning-color); font-weight: 700; }
-
-    /* Top Navigation Bar */
-    .site-nav {
-      background: var(--bg-panel);
-      backdrop-filter: blur(12px);
-      border-bottom: 1px solid var(--border);
-      position: sticky;
-      top: 0;
-      z-index: 1000;
-      padding: 10px 20px;
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      gap: 12px;
-      flex-wrap: wrap;
-    }
-
-    .nav-brand {
-      display: flex;
-      flex-direction: column;
-    }
-
-    .nav-title {
-      font-size: 14px;
-      font-weight: 800;
-      color: var(--text-main);
-      letter-spacing: -0.01em;
-      text-decoration: none;
-    }
-
-    .nav-subtitle {
-      font-size: 11px;
-      color: var(--text-muted);
-    }
-
-    .nav-links {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      flex-wrap: wrap;
-    }
-
-    .nav-link {
-      color: var(--text-muted);
-      text-decoration: none;
-      font-size: 12px;
-      font-weight: 600;
-      padding: 5px 10px;
-      border-radius: 2px;
-      border: 1px solid transparent;
-      transition: all 0.15s ease;
-    }
-
-    .nav-link:hover {
-      color: var(--text-main);
-      border-color: var(--border);
-      background: var(--bg-input);
-    }
-
-    .nav-link.active {
-      color: var(--text-main);
-      background: var(--badge-bg);
-      border-color: var(--badge-border);
-      font-weight: 700;
-    }
-
-    .btn-action {
-      background: var(--bg-surface);
-      border: 1px solid var(--border);
-      color: var(--text-main);
-      padding: 5px 10px;
-      border-radius: 2px;
-      font-size: 11px;
-      font-weight: 700;
-      cursor: pointer;
-      font-family: var(--font-mono);
-      transition: all 0.15s ease;
-    }
-
-    .btn-action:hover {
-      border-color: var(--text-main);
-      background: var(--bg-input);
-    }
-
+    .kw-warn { color: var(--warning-color); font-weight: 700; }""",
+    NAV_CSS,
+    """
     .page-container {
       max-width: 1220px;
       margin: 0 auto;
@@ -435,65 +326,31 @@ COMMON_CSS = """    @font-face {
       border-radius: 2px;
       background: var(--bg-input);
       color: var(--text-main);
-    }
-
-    .site-footer {
-      margin-top: 56px;
-      padding-top: 20px;
-      padding-bottom: 24px;
-      border-top: 1px solid var(--border);
-      font-size: 11px;
-      color: var(--text-muted);
-      text-align: center;
-    }
-    .site-footer p {
-      margin: 0;
-    }
-
-    @page {
-      size: letter;
-      margin: 0.5in;
-    }
-
-    @media print {
-      .site-nav, .controls-bar, .no-print {
-        display: none !important;
-      }
-      body {
-        background: #ffffff !important;
-        color: #000000 !important;
-        padding-bottom: 0;
-      }
-      .page-container {
-        max-width: 100%;
-        padding: 0;
-      }
-      .card, .kpi-box, .table-wrap {
-        box-shadow: none !important;
-        border-color: #000000 !important;
-      }
-    }"""
+    }""",
+    FOOTER_CSS,
+    PRINT_BASE_CSS,
+])
 
 
 def safe_json_for_script(obj):
-    import os
-    import sys
-    base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    if base_dir not in sys.path:
-        sys.path.insert(0, base_dir)
-    from dc_shared.ui_helpers import safe_json_for_script as _shared_safe_json
     return _shared_safe_json(obj)
 
 
-def render_footer():
-    from datetime import datetime
+def render_footer(cutoff_date=None):
+    dt = None
+    if cutoff_date:
+        try:
+            dt = datetime.strptime(str(cutoff_date)[:10], "%Y-%m-%d")
+        except ValueError:
+            dt = None
+    if dt is None:
+        dt = datetime.now()
     return f"""    <footer class="site-footer">
-      <p>Last Updated {datetime.now().strftime('%B %d, %Y')}</p>
+      <p>Last Updated {dt.strftime('%B %d, %Y')}</p>
     </footer>"""
 
 
 def render_nav(active_page, subtitle="Keeping track of a lot more than just bulk trash.", extra_buttons=""):
-    from html import escape
     pages = [
         ("index.html", "Index"),
         ("map.html", "Map"),
@@ -501,25 +358,27 @@ def render_nav(active_page, subtitle="Keeping track of a lot more than just bulk
     ]
     links_html = []
     for href, label in pages:
-        cls = "nav-link active" if href == active_page else "nav-link"
-        links_html.append(f'<a href="{href}" class="{cls}">{label}</a>')
+        if href == active_page:
+            links_html.append(f'<a href="{href}" class="nav-link active" aria-current="page">{label}</a>')
+        else:
+            links_html.append(f'<a href="{href}" class="nav-link">{label}</a>')
     links_joined = "\n      ".join(links_html)
     extra_html = f"\n      {extra_buttons}" if extra_buttons else ""
 
-    return f"""  <nav class="site-nav">
+    return f"""  <nav class="site-nav" aria-label="Primary navigation">
     <div class="nav-brand">
       <a href="index.html" class="nav-title">DC 311 Sentinel Monitoring System</a>
       <span class="nav-subtitle">{escape(subtitle)}</span>
     </div>
     <div class="nav-links">
       {links_joined}
-      <button id="theme-toggle-btn" class="btn-action" onclick="toggleTheme()">Theme: Light</button>{extra_html}
+      <button type="button" id="theme-toggle-btn" class="btn-action" aria-pressed="false" onclick="toggleTheme()">Theme: Light</button>{extra_html}
     </div>
   </nav>"""
 
 
-COMMON_THEME_AND_SORT_JS = """  <script>
-    function escapeHtml(str) {
+COMMON_THEME_AND_SORT_JS = f"""  <script>
+    function escapeHtml(str) {{
       if (str === null || str === undefined) return '';
       return String(str)
         .replace(/&/g, '&amp;')
@@ -527,41 +386,45 @@ COMMON_THEME_AND_SORT_JS = """  <script>
         .replace(/>/g, '&gt;')
         .replace(/"/g, '&quot;')
         .replace(/'/g, '&#39;');
-    }
+    }}
 
-    // Theme Management
-    function safeGetStorage(key) {
-      try { return localStorage.getItem(key); } catch (_) { return null; }
-    }
-    function safeSetStorage(key, val) {
-      try { localStorage.setItem(key, val); } catch (_) {}
-    }
+{SAFE_STORAGE_JS}
 
-    let currentTheme = 'light';
-    const savedTheme = safeGetStorage('dc_311_sentinel_theme');
-    if (savedTheme === 'dark' || savedTheme === 'light') {
-      currentTheme = savedTheme;
-    } else if (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) {
-      currentTheme = 'dark';
-    }
-    document.documentElement.setAttribute('data-theme', currentTheme);
+    let currentTheme = document.documentElement.getAttribute('data-theme');
+    if (currentTheme !== 'dark' && currentTheme !== 'light') {{
+      const savedTheme = safeGetStorage('dc_311_sentinel_theme');
+      if (savedTheme === 'dark' || savedTheme === 'light') {{
+        currentTheme = savedTheme;
+      }} else if (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) {{
+        currentTheme = 'dark';
+      }} else {{
+        currentTheme = 'light';
+      }}
+      document.documentElement.setAttribute('data-theme', currentTheme);
+    }}
     const themeBtn = document.getElementById('theme-toggle-btn');
-    if (themeBtn) themeBtn.innerText = currentTheme === 'dark' ? 'Theme: Dark' : 'Theme: Light';
+    if (themeBtn) {{
+      themeBtn.innerText = currentTheme === 'dark' ? 'Theme: Dark' : 'Theme: Light';
+      themeBtn.setAttribute('aria-pressed', String(currentTheme === 'dark'));
+    }}
 
-    function toggleTheme() {
+    function toggleTheme() {{
       const nextTheme = currentTheme === 'dark' ? 'light' : 'dark';
       currentTheme = nextTheme;
       document.documentElement.setAttribute('data-theme', nextTheme);
       safeSetStorage('dc_311_sentinel_theme', nextTheme);
       const btn = document.getElementById('theme-toggle-btn');
-      if (btn) btn.innerText = nextTheme === 'dark' ? 'Theme: Dark' : 'Theme: Light';
-      if (typeof window.onThemeChange === 'function') {
+      if (btn) {{
+        btn.innerText = nextTheme === 'dark' ? 'Theme: Dark' : 'Theme: Light';
+        btn.setAttribute('aria-pressed', String(nextTheme === 'dark'));
+      }}
+      if (typeof window.onThemeChange === 'function') {{
         window.onThemeChange(nextTheme);
-      }
-    }
+      }}
+    }}
 
     // Bidirectional Sortable Table Helper
-    function sortTableByHeader(tableEl, th, dir) {
+    function sortTableByHeader(tableEl, th, dir) {{
       if (!tableEl || !th) return;
       const headers = Array.from(tableEl.querySelectorAll('thead th'));
       const colIdx = headers.indexOf(th);
@@ -570,106 +433,142 @@ COMMON_THEME_AND_SORT_JS = """  <script>
       if (!tbody) return;
       const rows = Array.from(tbody.querySelectorAll('tr'));
 
-      headers.forEach(h => h.removeAttribute('data-sort-dir'));
+      headers.forEach(h => {{
+        h.removeAttribute('data-sort-dir');
+        h.setAttribute('aria-sort', 'none');
+      }});
       th.setAttribute('data-sort-dir', dir);
+      th.setAttribute('aria-sort', dir === 'asc' ? 'ascending' : 'descending');
 
-      const isBottom = v => {
+      const isBottom = v => {{
         if (v === null || v === undefined) return true;
         const s = String(v).trim().toUpperCase();
-        return s === 'NEW' || s === 'N/A' || s === 'NULL' || s === 'UNDEFINED' || s === '-' || s === 'NONE';
-      };
+        return s === '' || s === 'NEW' || s === 'N/A' || s === 'NULL' || s === 'UNDEFINED' || s === '-' || s === 'NONE';
+      }};
 
-      rows.sort((a, b) => {
+      const getRowTieKey = row => {{
+        const c1 = row.children[1] ? row.children[1].textContent.trim() : '';
+        const c0 = row.children[0] ? row.children[0].textContent.trim() : '';
+        return c1 || c0;
+      }};
+
+      rows.sort((a, b) => {{
         const cellA = a.children[colIdx];
         const cellB = b.children[colIdx];
         if (!cellA || !cellB) return 0;
-        const valA = cellA.getAttribute('data-val') !== null ? cellA.getAttribute('data-val') : cellA.innerText.trim();
-        const valB = cellB.getAttribute('data-val') !== null ? cellB.getAttribute('data-val') : cellB.innerText.trim();
+        const rawA = cellA.getAttribute('data-val');
+        const rawB = cellB.getAttribute('data-val');
+        const txtCellA = cellA.textContent.trim();
+        const txtCellB = cellB.textContent.trim();
+        const valA = rawA !== null ? rawA : txtCellA;
+        const valB = rawB !== null ? rawB : txtCellB;
 
-        const aBottom = isBottom(valA) || isBottom(cellA.innerText.trim());
-        const bBottom = isBottom(valB) || isBottom(cellB.innerText.trim());
+        const aBottom = isBottom(valA) || isBottom(txtCellA);
+        const bBottom = isBottom(valB) || isBottom(txtCellB);
 
         if (aBottom && !bBottom) return 1;
         if (!aBottom && bBottom) return -1;
-        if (aBottom && bBottom) {
-          const aIsNew = String(valA).trim().toUpperCase() === 'NEW' || cellA.innerText.trim().toUpperCase() === 'NEW';
-          const bIsNew = String(valB).trim().toUpperCase() === 'NEW' || cellB.innerText.trim().toUpperCase() === 'NEW';
+        if (aBottom && bBottom) {{
+          const aIsNew = String(valA).trim().toUpperCase() === 'NEW' || txtCellA.toUpperCase() === 'NEW';
+          const bIsNew = String(valB).trim().toUpperCase() === 'NEW' || txtCellB.toUpperCase() === 'NEW';
           if (aIsNew && !bIsNew) return -1;
           if (!aIsNew && bIsNew) return 1;
-          const txtA = a.children[1] ? a.children[1].innerText.trim() : '';
-          const txtB = b.children[1] ? b.children[1].innerText.trim() : '';
-          return txtA.localeCompare(txtB);
-        }
+          return getRowTieKey(a).localeCompare(getRowTieKey(b));
+        }}
 
         const numA = parseFloat(String(valA).replace(/[,%+$x]/g, ''));
         const numB = parseFloat(String(valB).replace(/[,%+$x]/g, ''));
         const bothNum = !isNaN(numA) && !isNaN(numB) && String(valA).match(/^-?[0-9.,%+$x]+$/) && String(valB).match(/^-?[0-9.,%+$x]+$/);
         let cmp = 0;
-        if (bothNum) {
+        if (bothNum) {{
           cmp = numA - numB;
-        } else {
-          cmp = String(valA).localeCompare(String(valB), undefined, { numeric: true, sensitivity: 'base' });
-        }
+        }} else {{
+          cmp = String(valA).localeCompare(String(valB), undefined, {{ numeric: true, sensitivity: 'base' }});
+        }}
+        if (cmp === 0) {{
+          return getRowTieKey(a).localeCompare(getRowTieKey(b));
+        }}
         return dir === 'asc' ? cmp : -cmp;
-      });
+      }});
 
       rows.forEach(r => tbody.appendChild(r));
-    }
+    }}
 
-    function makeTableSortable(tableEl) {
+    function makeTableSortable(tableEl) {{
       if (!tableEl) return;
       const headers = tableEl.querySelectorAll('thead th');
-      headers.forEach((th) => {
-        th.addEventListener('click', () => {
-          const currentDir = th.getAttribute('data-sort-dir') || 'desc';
-          const nextDir = currentDir === 'asc' ? 'desc' : 'asc';
+      headers.forEach((th) => {{
+        th.setAttribute('tabindex', '0');
+        th.setAttribute('role', 'button');
+        th.setAttribute('aria-sort', 'none');
+        const triggerSort = () => {{
+          const cur = th.getAttribute('data-sort-dir');
+          let nextDir;
+          if (!cur) {{
+            nextDir = th.classList.contains('num') ? 'desc' : 'asc';
+          }} else {{
+            nextDir = cur === 'asc' ? 'desc' : 'asc';
+          }}
           sortTableByHeader(tableEl, th, nextDir);
-        });
-      });
-    }
+        }};
+        th.addEventListener('click', triggerSort);
+        th.addEventListener('keydown', (e) => {{
+          if (e.key === 'Enter' || e.key === ' ') {{
+            e.preventDefault();
+            triggerSort();
+          }}
+        }});
+      }});
+    }}
 
-    function exportTableToCSV(tableId, filename) {
+    function exportTableToCSV(tableId, filename) {{
       const table = document.getElementById(tableId);
       if (!table) return;
       const rows = Array.from(table.querySelectorAll('tr'));
-      const csvLines = rows.filter(r => r.style.display !== 'none').map(row => {
+      const csvLines = rows.filter(r => r.style.display !== 'none').map(row => {{
         const cells = Array.from(row.querySelectorAll('th, td'));
-        return cells.map(c => {
-          let val = c.innerText.replace(/\\s+/g, ' ').trim();
+        return cells.map(c => {{
+          const clone = c.cloneNode(true);
+          clone.querySelectorAll('.sort-indicator').forEach(el => el.remove());
+          let val = clone.textContent.replace(/\\s+/g, ' ').trim();
           if (/^[=@\\t\\r]|^[+-](?!\\d+(\\.\\d+)?%?$)/.test(val)) val = "'" + val;
           return '"' + val.replace(/"/g, '""') + '"';
-        }).join(',');
-      });
-      const blob = new Blob([csvLines.join('\\n')], { type: 'text/csv;charset=utf-8;' });
+        }}).join(',');
+      }});
+      const blob = new Blob([csvLines.join('\\n')], {{ type: 'text/csv;charset=utf-8;' }});
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
       a.download = filename;
       a.click();
-      URL.revokeObjectURL(url);
-    }
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }}
 
-    function exportTableToPDF(tableId, title, filename) {
-      if (!window.jspdf || !window.jspdf.jsPDF) {
+    function exportTableToPDF(tableId, title, filename) {{
+      if (!window.jspdf || !window.jspdf.jsPDF) {{
         window.print();
         return;
-      }
-      const { jsPDF } = window.jspdf;
-      const doc = new jsPDF({ orientation: 'landscape', unit: 'in', format: 'letter' });
+      }}
+      const {{ jsPDF }} = window.jspdf;
+      const doc = new jsPDF({{ orientation: 'landscape', unit: 'in', format: 'letter' }});
+      if (typeof doc.autoTable !== 'function') {{
+        window.print();
+        return;
+      }}
       doc.setFont('courier', 'bold');
       doc.setFontSize(12);
       doc.text(title, 0.5, 0.55);
-      doc.autoTable({
+      doc.autoTable({{
         html: '#' + tableId,
         startY: 0.75,
-        margin: { left: 0.5, right: 0.5, top: 0.5, bottom: 0.5 },
-        styles: { font: 'courier', fontSize: 7.5, cellPadding: 0.04 },
-        headStyles: { fillColor: [24, 24, 27], textColor: [255, 255, 255] }
-      });
+        margin: {{ left: 0.5, right: 0.5, top: 0.5, bottom: 0.5 }},
+        styles: {{ font: 'courier', fontSize: 7.5, cellPadding: 0.04 }},
+        headStyles: {{ fillColor: [24, 24, 27], textColor: [255, 255, 255] }}
+      }});
       doc.save(filename);
-    }
+    }}
 
-    document.addEventListener('DOMContentLoaded', () => {
+    document.addEventListener('DOMContentLoaded', () => {{
       document.querySelectorAll('table.data-table').forEach(makeTableSortable);
-    });
+    }});
   </script>"""

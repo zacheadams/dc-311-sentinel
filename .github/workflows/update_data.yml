@@ -47,7 +47,7 @@ jobs:
         run: |
           git config --local user.name "github-actions[bot]"
           git config --local user.email "github-actions[bot]@users.noreply.github.com"
-          git add data/*.json data/*.geojson index.html trends.html emerging.html wards.html map.html tables.html other.html wrapped.html
+          git add data/*.json data/web/*.json data/*.geojson index.html trends.html emerging.html wards.html map.html tables.html other.html wrapped.html
           if git diff --staged --quiet; then
             echo "No data or application changes detected."
           else

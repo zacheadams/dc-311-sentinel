@@ -256,8 +256,78 @@ def round_coords(coords, decimals=5):
     return coords
 
 
-def slim_geojson(fc, keep_props=None, decimals=5):
-    """Return a deep-copied GeoJSON FeatureCollection with rounded coordinates and filtered properties."""
+def _perp_dist_sq(pt, a, b):
+    """Squared perpendicular distance from pt to segment a-b in lon/lat degrees."""
+    ax, ay = a[0], a[1]
+    bx, by = b[0], b[1]
+    dx = bx - ax
+    dy = by - ay
+    if dx == 0.0 and dy == 0.0:
+        px, py = pt[0] - ax, pt[1] - ay
+        return px * px + py * py
+    t = ((pt[0] - ax) * dx + (pt[1] - ay) * dy) / (dx * dx + dy * dy)
+    t = max(0.0, min(1.0, t))
+    proj_x = ax + t * dx
+    proj_y = ay + t * dy
+    rx = pt[0] - proj_x
+    ry = pt[1] - proj_y
+    return rx * rx + ry * ry
+
+
+def _rdp_open(pts, tol_sq):
+    """Iterative Ramer-Douglas-Peucker simplification for an open polyline."""
+    n = len(pts)
+    if n <= 2:
+        return list(pts)
+    keep = bytearray(n)
+    keep[0] = 1
+    keep[-1] = 1
+    stack = [(0, n - 1)]
+    while stack:
+        start, end = stack.pop()
+        if end - start <= 1:
+            continue
+        max_d = -1.0
+        idx = -1
+        a, b = pts[start], pts[end]
+        for i in range(start + 1, end):
+            d = _perp_dist_sq(pts[i], a, b)
+            if d > max_d:
+                max_d = d
+                idx = i
+        if max_d > tol_sq and idx != -1:
+            keep[idx] = 1
+            stack.append((start, idx))
+            stack.append((idx, end))
+    return [pts[i] for i in range(n) if keep[i]]
+
+
+def _simplify_ring(ring, tolerance, decimals):
+    """Simplify a polygon ring and guarantee closure with >= 4 vertices."""
+    if not ring or tolerance is None or tolerance <= 0 or len(ring) <= 6:
+        return round_coords(ring, decimals)
+    tol_sq = tolerance * tolerance
+    mid = len(ring) // 2
+    first_half = _rdp_open(ring[: mid + 1], tol_sq)
+    second_half = _rdp_open(ring[mid:], tol_sq)
+    simplified = first_half[:-1] + second_half
+    if simplified[0] != simplified[-1]:
+        simplified.append(simplified[0])
+    if len(simplified) < 4:
+        return round_coords(ring, decimals)
+    return round_coords(simplified, decimals)
+
+
+def _simplify_geom_coords(geom_type, coords, tolerance, decimals):
+    if geom_type == "Polygon":
+        return [_simplify_ring(ring, tolerance, decimals) for ring in coords]
+    if geom_type == "MultiPolygon":
+        return [[_simplify_ring(ring, tolerance, decimals) for ring in poly] for poly in coords]
+    return round_coords(coords, decimals)
+
+
+def slim_geojson(fc, keep_props=None, decimals=5, simplify_tolerance=None):
+    """Return a deep-copied GeoJSON FeatureCollection with rounded/simplified coords and filtered props."""
     keep_set = set(keep_props) if keep_props is not None else None
     out_features = []
     for feat in fc.get("features", []):
@@ -270,7 +340,12 @@ def slim_geojson(fc, keep_props=None, decimals=5):
         if isinstance(geom, dict):
             new_geom = dict(geom)
             if "coordinates" in new_geom:
-                new_geom["coordinates"] = round_coords(new_geom["coordinates"], decimals)
+                if simplify_tolerance:
+                    new_geom["coordinates"] = _simplify_geom_coords(
+                        geom.get("type"), new_geom["coordinates"], simplify_tolerance, decimals
+                    )
+                else:
+                    new_geom["coordinates"] = round_coords(new_geom["coordinates"], decimals)
         else:
             new_geom = geom
         out_features.append({

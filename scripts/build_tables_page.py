@@ -30,6 +30,7 @@ from ui_common import (
     render_footer,
     safe_json_for_script,
 )
+from dc_shared.io_utils import atomic_write_text
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -89,6 +90,12 @@ def build_tables():
     for c in categories:
         yoy_val = c["yoy_pct"]
         yoy_cls = "kw-surge" if (yoy_val or 0) >= 15 else ("kw-decline" if (yoy_val or 0) <= -10 else "")
+        med_val = c.get("median_res_hours")
+        sla_val = c.get("sla_pct")
+        med_sort = med_val if med_val is not None else "N/A"
+        med_str = f"{med_val:.1f}h" if med_val is not None else "N/A"
+        sla_sort = sla_val if sla_val is not None else "N/A"
+        sla_str = f"{sla_val:.1f}%" if sla_val is not None else "N/A"
         cat_rows_html.append(
             f"""            <tr>
               <td><strong>{escape(c['category'])}</strong></td>
@@ -98,8 +105,8 @@ def build_tables():
               <td class="num {yoy_cls}" data-val="{yoy_val}">{yoy_val:+.1f}%</td>
               <td class="num" data-val="{c['d30_yoy_pct']}">{c['d30_yoy_pct']:+.1f}%</td>
               <td class="num" data-val="{c['share_2026_pct']}">{c['share_2026_pct']:.2f}%</td>
-              <td class="num" data-val="{c['median_res_hours'] or 9999}">{c['median_res_hours'] or 0:.1f}h</td>
-              <td class="num" data-val="{c['sla_pct'] or 0}">{c['sla_pct'] or 0:.1f}%</td>
+              <td class="num" data-val="{med_sort}">{med_str}</td>
+              <td class="num" data-val="{sla_sort}">{sla_str}</td>
             </tr>"""
         )
 
@@ -447,7 +454,7 @@ def build_tables():
       </div>
     </section>
 
-{render_footer()}
+{render_footer(meta.get("cutoff_date"))}
   </main>
 
 {COMMON_THEME_AND_SORT_JS}
@@ -668,8 +675,7 @@ def build_tables():
 """
 
     out_path = os.path.join(BASE_DIR, "other.html")
-    with open(out_path, "w", encoding="utf-8") as f:
-        f.write(html)
+    atomic_write_text(out_path, html)
     print(f"Compiled {out_path}")
 
 

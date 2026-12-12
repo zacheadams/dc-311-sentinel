@@ -25,6 +25,26 @@ if BASE_DIR not in sys.path:
     sys.path.insert(0, BASE_DIR)
 
 from dc_shared.deploy import deploy_zach_online, update_thought_timestamp
+from dc_shared.io_utils import atomic_write_text
+
+
+def build_redirects():
+    """Ensure legacy redirect pages (emerging.html, trends.html) stay in sync."""
+    trends_redirect = """<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="refresh" content="0; url=tables.html">
+  <link rel="canonical" href="tables.html">
+  <title>DC 311 Sentinel • Redirecting to Trends</title>
+</head>
+<body>
+  <p>This page has moved to <a href="tables.html">Trends</a>. Redirecting...</p>
+</body>
+</html>
+"""
+    for fname in ("emerging.html", "trends.html"):
+        atomic_write_text(os.path.join(BASE_DIR, fname), trends_redirect)
 
 
 def run_step(script_name, extra_args=None):
@@ -70,6 +90,8 @@ def main():
     run_step("build_map_page.py")
     run_step("build_tables_page.py")
     run_step("build_wrapped_page.py")
+    run_step("build_wards_page.py")
+    build_redirects()
 
     if args.with_missed_collections:
         missed_dir = os.path.join(os.path.dirname(BASE_DIR), "dc-missed-collections")

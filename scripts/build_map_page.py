@@ -25,6 +25,70 @@ from ui_common import (
     render_footer,
     safe_json_for_script,
 )
+from dc_shared.io_utils import atomic_write_json, atomic_write_text
+from dc_shared.spatial_utils import slim_geojson
+
+
+def _round_opt(val, decimals=2):
+    if val is None or isinstance(val, bool):
+        return val
+    if isinstance(val, (int, float)):
+        return round(float(val), decimals)
+    return val
+
+
+def _pack_metric_dict(m):
+    """Pack a metric dict into [c26, c25, yoy_pct, d30_pct, lq, open_pct]."""
+    return [
+        m.get("c26", 0),
+        m.get("c25", 0),
+        _round_opt(m.get("yoy_pct"), 1),
+        _round_opt(m.get("d30_pct"), 1),
+        _round_opt(m.get("lq"), 2),
+        _round_opt(m.get("open_pct"), 1),
+    ]
+
+
+def _pack_geo_profile(profile, include_smd_meta=False):
+    """Slim a ward/ANC/SMD stats profile for web delivery."""
+    out = {
+        "id": profile.get("id", ""),
+        "ward": profile.get("ward", ""),
+        "wards": profile.get("wards", []),
+        "councilmember": profile.get("councilmember", ""),
+        "count_2026_ytd": profile.get("count_2026_ytd", 0),
+        "count_2025_ytd": profile.get("count_2025_ytd", 0),
+        "yoy_pct": _round_opt(profile.get("yoy_pct"), 1),
+        "d30_yoy_pct": _round_opt(profile.get("d30_yoy_pct"), 1),
+        "open_pct": _round_opt(profile.get("open_pct"), 1),
+        "top_requests": [
+            {
+                "service_desc": r.get("service_desc", ""),
+                "count_2026_ytd": r.get("count_2026_ytd", 0),
+                "share_pct": _round_opt(r.get("share_pct", 0.0), 2),
+            }
+            for r in (profile.get("top_requests") or [])[:6]
+        ],
+        "signature_concerns": [
+            {
+                "service_desc": r.get("service_desc", ""),
+                "count_2026_ytd": r.get("count_2026_ytd", 0),
+                "lq": _round_opt(r.get("lq", 0.0), 2),
+            }
+            for r in (profile.get("signature_concerns") or [])[:5]
+        ],
+        "categories": {
+            k: _pack_metric_dict(v) for k, v in (profile.get("categories") or {}).items()
+        },
+        "top_codes": {
+            k: _pack_metric_dict(v) for k, v in (profile.get("top_codes") or {}).items()
+        },
+    }
+    if include_smd_meta or "anc" in profile:
+        out["anc"] = profile.get("anc", "")
+    if include_smd_meta or "rep_name" in profile:
+        out["rep_name"] = profile.get("rep_name", "")
+    return out
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -47,6 +111,44 @@ def build_map():
         if smd_id and smd_id in geo.get("smds", {}):
             geo["smds"][smd_id]["anc"] = str(props.get("ANC_ID", "")).strip()
             geo["smds"][smd_id]["rep_name"] = str(props.get("REP_NAME", "")).strip()
+
+    wards_gj_slim = slim_geojson(wards_geojson, keep_props=("WARD",), decimals=5, simplify_tolerance=0.00015)
+    ancs_gj_slim = slim_geojson(ancs_geojson, keep_props=("ANC_ID",), decimals=5, simplify_tolerance=0.00008)
+    smds_gj_slim = slim_geojson(smds_geojson, keep_props=("SMD_ID",), decimals=5, simplify_tolerance=0.00005)
+
+    packed_wards = {k: _pack_geo_profile(v) for k, v in geo.get("wards", {}).items()}
+    packed_ancs = {k: _pack_geo_profile(v) for k, v in geo.get("ancs", {}).items()}
+    packed_smds = {k: _pack_geo_profile(v, include_smd_meta=True) for k, v in geo.get("smds", {}).items()}
+
+    anc_meta = {
+        k: {
+            "ward": v.get("ward", ""),
+            "wards": v.get("wards", []),
+            "councilmember": v.get("councilmember", ""),
+        }
+        for k, v in packed_ancs.items()
+    }
+    smd_meta = {
+        k: {
+            "anc": v.get("anc", ""),
+            "ward": v.get("ward", ""),
+            "rep_name": v.get("rep_name", ""),
+        }
+        for k, v in packed_smds.items()
+    }
+
+    web_dir = os.path.join(BASE_DIR, "data", "web")
+    atomic_write_json(os.path.join(web_dir, "ancs_geo.json"), ancs_gj_slim, separators=(",", ":"))
+    atomic_write_json(os.path.join(web_dir, "smds_geo.json"), smds_gj_slim, separators=(",", ":"))
+    atomic_write_json(os.path.join(web_dir, "ancs_stats.json"), packed_ancs, separators=(",", ":"))
+    atomic_write_json(os.path.join(web_dir, "smds_stats.json"), packed_smds, separators=(",", ":"))
+
+    inline_geo = {
+        "wards": packed_wards,
+        "ancs": {},
+        "smds": {},
+        "map_dynamic_codes": geo["map_dynamic_codes"],
+    }
 
     categories = [c["category"] for c in summary["categories"]]
     dynamic_codes = geo["map_dynamic_codes"]
@@ -86,6 +188,7 @@ def build_map():
       padding-bottom: 0;
       overflow: hidden;
       height: 100vh;
+      height: 100dvh;
       display: flex;
       flex-direction: column;
     }}
@@ -98,9 +201,30 @@ def build_map():
     .map-workspace {{
       position: relative;
       flex: 1;
-      width: 100vw;
-      height: calc(100vh - 53px);
+      width: 100%;
+      min-height: 0;
       overflow: hidden;
+    }}
+
+    .map-loading-pill {{
+      position: absolute;
+      top: 14px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 900;
+      background: var(--bg-panel);
+      border: 1px solid var(--border);
+      border-radius: 2px;
+      padding: 6px 12px;
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--text-main);
+      box-shadow: var(--card-shadow);
+      display: none;
+    }}
+
+    .map-loading-pill.is-visible {{
+      display: block;
     }}
 
     #map-canvas {{
@@ -446,7 +570,7 @@ def build_map():
         flex-shrink: 0;
       }}
       .map-workspace {{
-        height: calc(100vh - 84px);
+        min-height: 0;
       }}
 
       /* Control Panel -> Bottom Drawer */
@@ -632,16 +756,38 @@ def build_map():
         font-size: 13px;
       }}
     }}
+
+    @media print {{
+      body {{
+        overflow: visible !important;
+        height: auto !important;
+      }}
+      .map-workspace {{
+        height: 6.8in !important;
+        width: 100% !important;
+      }}
+      .control-panel, .mobile-fab, .drawer-backdrop, .leaflet-control-zoom {{
+        display: none !important;
+      }}
+      .inspector-panel {{
+        position: static !important;
+        width: 100% !important;
+        max-height: none !important;
+        margin-top: 12px;
+        box-shadow: none !important;
+      }}
+    }}
   </style>
 </head>
 <body>
-{render_nav("map.html", extra_buttons='<button onclick="exportMapPdf()" class="btn-action">Export Map (PDF)</button>\n      <button onclick="exportMapPng()" class="btn-action">Export Map (PNG)</button>')}
+{render_nav("map.html", extra_buttons='<button type="button" onclick="exportMapPdf()" class="btn-action">Export Map (PDF)</button>\n      <button type="button" onclick="exportMapPng()" class="btn-action">Export Map (PNG)</button>')}
 
-  <div class="map-workspace" id="map-interactive">
+  <main class="map-workspace" id="map-interactive">
     <div id="map-canvas"></div>
+    <div id="map-loading-pill" class="map-loading-pill" role="status" aria-live="polite">Loading layer...</div>
 
     <!-- Mobile FAB: opens Layers & Filters drawer -->
-    <button class="mobile-fab" id="mobile-fab-filters" onclick="toggleDrawer('control')" aria-label="Open map layers">
+    <button type="button" class="mobile-fab" id="mobile-fab-filters" onclick="toggleDrawer('control')" aria-label="Open map layers" aria-expanded="false">
       ☰ Layers
     </button>
 
@@ -684,24 +830,24 @@ def build_map():
 
       <label class="sidebar-label" for="geo-search">Geographic Subset</label>
       <div class="search-box">
-        <input type="text" id="geo-search" placeholder="Search SMD (e.g. 5E03), ANC, or Ward..." oninput="handleGeoSearch(this.value)">
+        <input type="search" id="geo-search" aria-label="Search SMD, ANC, or Ward" placeholder="Search SMD (e.g. 5E03), ANC, or Ward..." oninput="handleGeoSearch(this.value)">
       </div>
 
       <div class="hierarchy-container">
         <div class="hierarchy-row">
-          <span class="hierarchy-label">Ward</span>
+          <label class="hierarchy-label" for="ward-filter-select">Ward</label>
           <select class="sidebar-select" id="ward-filter-select" onchange="handleWardDropdown(this.value)">
             <option value="all">All Wards (Citywide)</option>
           </select>
         </div>
         <div class="hierarchy-row" id="anc-filter-row">
-          <span class="hierarchy-label">ANC</span>
+          <label class="hierarchy-label" for="anc-filter-select">ANC</label>
           <select class="sidebar-select" id="anc-filter-select" onchange="handleAncDropdown(this.value)" disabled>
             <option value="all">&mdash; Select Ward First &mdash;</option>
           </select>
         </div>
         <div class="hierarchy-row" id="smd-filter-row">
-          <span class="hierarchy-label">SMD</span>
+          <label class="hierarchy-label" for="smd-filter-select">SMD</label>
           <select class="sidebar-select" id="smd-filter-select" onchange="handleSmdDropdown(this.value)" disabled>
             <option value="all">&mdash; Select ANC First &mdash;</option>
           </select>
@@ -710,7 +856,7 @@ def build_map():
 
       <div class="control-divider"></div>
 
-      <button id="btn-reset-default" class="btn-action" style="width:100%;text-align:center;padding:7px 10px;font-weight:700;border-radius:2px;" onclick="resetToDefault()">Reset to Default</button>
+      <button type="button" id="btn-reset-default" class="btn-action" style="width:100%;text-align:center;padding:7px 10px;font-weight:700;border-radius:2px;" onclick="resetToDefault()">Reset to Default</button>
     </aside>
 
     <!-- Floating Right Inspector Panel -->
@@ -734,26 +880,27 @@ def build_map():
       <div class="legend-scale" id="legend-scale"></div>
       <div class="scale-labels" id="legend-labels"></div>
     </div>
-  </div>
+  </main>
   <div style="display:none;">
-{render_footer()}
+{render_footer(meta.get("cutoff_date"))}
   </div>
 
 {COMMON_THEME_AND_SORT_JS}
   <script>
-    const GEO_STATS = {safe_json_for_script(geo)};
+    const GEO_STATS = {safe_json_for_script(inline_geo)};
+    const ANC_META = {safe_json_for_script(anc_meta)};
+    const SMD_META = {safe_json_for_script(smd_meta)};
     const CITY_SUMMARY = {safe_json_for_script(city_summary)};
-    const WARDS_GJ = {safe_json_for_script(wards_geojson)};
-    const ANCS_GJ = {safe_json_for_script(ancs_geojson)};
-    const SMDS_GJ = {safe_json_for_script(smds_geojson)};
+    const WARDS_GJ = {safe_json_for_script(wards_gj_slim)};
+    let ANCS_GJ = null;
+    let SMDS_GJ = null;
 
-    // Green (low/good) -> Yellow (neutral/mid) -> Red (high/bad) spectrum
-    const GOOD_TO_BAD_RAMP = ['#16a34a', '#84cc16', '#facc15', '#f97316', '#dc2626'];
+    // Colorblind-safe single-hue and diverging Blue-Grey-Orange ramps per Agents.md §3
     const RAMPS = {{
-      volume: GOOD_TO_BAD_RAMP,
-      lq:     GOOD_TO_BAD_RAMP,
-      surge:  GOOD_TO_BAD_RAMP,
-      open:   GOOD_TO_BAD_RAMP
+      volume: ['#dbeafe', '#93c5fd', '#60a5fa', '#2563eb', '#1e3a8a'],
+      lq:     ['#f3e8ff', '#d8b4fe', '#c084fc', '#9333ea', '#581c87'],
+      surge:  ['#2563eb', '#93c5fd', '#e4e4e7', '#fb923c', '#c2410c'],
+      open:   ['#fef3c7', '#fde68a', '#fbbf24', '#d97706', '#92400e']
     }};
 
     const METRIC_ACCENTS = {{
@@ -915,7 +1062,11 @@ def build_map():
       const trimmed = name.trim();
       if (trimmed.toUpperCase() === 'VACANT') return 'Vacant';
       if (trimmed.toUpperCase() === 'ZACHARY ADAMS' || trimmed.toUpperCase() === 'ZACH ADAMS') return 'Zach Adams';
-      return trimmed.toLowerCase().replace(/(?:^|\\s|[-"'(])\\S/g, c => c.toUpperCase());
+      return trimmed
+        .toLowerCase()
+        .replace(/(?:^|\\s|[-"'(])\\S/g, c => c.toUpperCase())
+        .replace(/\\bMc([a-z])/g, (_, ch) => 'Mc' + ch.toUpperCase())
+        .replace(/\\bO'([a-z])/g, (_, ch) => "O'" + ch.toUpperCase());
     }}
 
     function parseAncKey(anc) {{
@@ -941,14 +1092,55 @@ def build_map():
       return ka[2].localeCompare(kb[2]);
     }}
 
+    const _geoLoadPromises = {{}};
+
+    function setLoadingPill(visible, text) {{
+      const pill = document.getElementById('map-loading-pill');
+      if (!pill) return;
+      if (text) pill.textContent = text;
+      pill.classList.toggle('is-visible', !!visible);
+    }}
+
+    async function ensureGeoLevelLoaded(level) {{
+      if (level === 'WARD') return;
+      const isAnc = level === 'ANC';
+      if (isAnc && ANCS_GJ && Object.keys(GEO_STATS.ancs || {{}}).length > 0) return;
+      if (!isAnc && SMDS_GJ && Object.keys(GEO_STATS.smds || {{}}).length > 0) return;
+      if (_geoLoadPromises[level]) return _geoLoadPromises[level];
+
+      const geoUrl = isAnc ? 'data/web/ancs_geo.json' : 'data/web/smds_geo.json';
+      const statsUrl = isAnc ? 'data/web/ancs_stats.json' : 'data/web/smds_stats.json';
+      setLoadingPill(true, `Loading ${{isAnc ? '46 ANCs' : '345 SMDs'}}...`);
+
+      _geoLoadPromises[level] = Promise.all([
+        fetch(geoUrl).then(r => {{ if (!r.ok) throw new Error(`HTTP ${{r.status}}`); return r.json(); }}),
+        fetch(statsUrl).then(r => {{ if (!r.ok) throw new Error(`HTTP ${{r.status}}`); return r.json(); }})
+      ]).then(([gj, stats]) => {{
+        if (isAnc) {{
+          ANCS_GJ = gj;
+          GEO_STATS.ancs = stats;
+        }} else {{
+          SMDS_GJ = gj;
+          GEO_STATS.smds = stats;
+        }}
+      }}).catch(err => {{
+        delete _geoLoadPromises[level];
+        throw err;
+      }}).finally(() => {{
+        setLoadingPill(false);
+      }});
+
+      return _geoLoadPromises[level];
+    }}
+
     function getGeoConfig(geoLevel) {{
       if (geoLevel === 'WARD') {{
-        return {{ profilesDict: GEO_STATS.wards, gj: WARDS_GJ, idProp: 'WARD' }};
+        return {{ profilesDict: GEO_STATS.wards || {{}}, gj: WARDS_GJ, idProp: 'WARD' }};
       }}
       if (geoLevel === 'SMD') {{
         return {{ profilesDict: GEO_STATS.smds || {{}}, gj: SMDS_GJ, idProp: 'SMD_ID' }};
       }}
-      return {{ profilesDict: GEO_STATS.ancs, gj: ANCS_GJ, idProp: 'ANC_ID' }};
+      return {{ profilesDict: GEO_STATS.ancs || {{}}, gj: ANCS_GJ, idProp: 'ANC_ID' }};
     }}
 
     function populateWardDropdown() {{
@@ -971,9 +1163,10 @@ def build_map():
         populateSmdDropdown('all');
         return;
       }}
-      const ancs = Object.keys(GEO_STATS.ancs)
+      const ancSource = Object.keys(GEO_STATS.ancs || {{}}).length ? GEO_STATS.ancs : ANC_META;
+      const ancs = Object.keys(ancSource)
         .filter(id => {{
-          const entry = GEO_STATS.ancs[id];
+          const entry = ancSource[id];
           if (Array.isArray(entry.wards) && entry.wards.length) {{
             return entry.wards.map(String).includes(String(wardVal));
           }}
@@ -993,12 +1186,13 @@ def build_map():
         sSel.disabled = true;
         return;
       }}
-      const smds = Object.keys(GEO_STATS.smds || {{}})
-        .filter(id => GEO_STATS.smds[id].anc === ancVal)
+      const smdSource = Object.keys(GEO_STATS.smds || {{}}).length ? GEO_STATS.smds : SMD_META;
+      const smds = Object.keys(smdSource)
+        .filter(id => smdSource[id].anc === ancVal)
         .sort(compareSmd);
       sSel.innerHTML = `<option value="all">All SMDs in ANC ${{escapeHtml(ancVal)}}</option>` +
         smds.map(id => {{
-          const rep = formatRepName(GEO_STATS.smds[id].rep_name);
+          const rep = formatRepName(smdSource[id].rep_name);
           const repLabel = rep ? ` &bull; ${{escapeHtml(rep)}}` : '';
           return `<option value="${{escapeHtml(id)}}">SMD ${{escapeHtml(id)}}${{repLabel}}</option>`;
         }}).join('');
@@ -1025,27 +1219,42 @@ def build_map():
       }}).addTo(map);
     }}
 
+    function unpackMetric(raw, fallbackLq) {{
+      if (!raw) return null;
+      if (Array.isArray(raw)) {{
+        return {{
+          c26: raw[0] ?? 0,
+          c25: raw[1] ?? 0,
+          yoy_pct: raw[2] ?? null,
+          d30_pct: raw[3] ?? null,
+          lq: raw[4] ?? fallbackLq,
+          open_pct: raw[5] ?? 0
+        }};
+      }}
+      return raw;
+    }}
+
     function extractMetricObj(profile, streamKey) {{
-      if (!profile) return {{ c26: 0, c25: 0, yoy_pct: 0, d30_pct: 0, lq: 1.0, open_pct: 0 }};
+      if (!profile) return {{ c26: 0, c25: 0, yoy_pct: null, d30_pct: null, lq: 1.0, open_pct: 0 }};
       if (streamKey === 'ALL') {{
         return {{
           c26: profile.count_2026_ytd,
           c25: profile.count_2025_ytd,
-          yoy_pct: profile.yoy_pct,
-          d30_pct: profile.d30_yoy_pct,
+          yoy_pct: profile.yoy_pct ?? null,
+          d30_pct: profile.d30_yoy_pct ?? null,
           lq: 1.0,
           open_pct: profile.open_pct
         }};
       }}
       if (streamKey.startsWith('CAT:')) {{
         const catName = streamKey.slice(4);
-        return profile.categories[catName] || {{ c26: 0, c25: 0, yoy_pct: 0, d30_pct: 0, lq: 0, open_pct: 0 }};
+        return unpackMetric((profile.categories || {{}})[catName], 0) || {{ c26: 0, c25: 0, yoy_pct: null, d30_pct: null, lq: 0, open_pct: 0 }};
       }}
       if (streamKey.startsWith('CODE:')) {{
         const code = streamKey.slice(5);
-        return profile.top_codes[code] || {{ c26: 0, c25: 0, yoy_pct: 0, d30_pct: 0, lq: 0, open_pct: 0 }};
+        return unpackMetric((profile.top_codes || {{}})[code], 0) || {{ c26: 0, c25: 0, yoy_pct: null, d30_pct: null, lq: 0, open_pct: 0 }};
       }}
-      return {{ c26: 0, c25: 0, yoy_pct: 0, d30_pct: 0, lq: 1.0, open_pct: 0 }};
+      return {{ c26: 0, c25: 0, yoy_pct: null, d30_pct: null, lq: 1.0, open_pct: 0 }};
     }}
 
     function getRampForMetric(metric) {{
@@ -1077,6 +1286,10 @@ def build_map():
     }}
 
     function pickColor(v, ramp, metric, q) {{
+      if (v === null || v === undefined || !Number.isFinite(v)) {{
+        const dark = document.documentElement.getAttribute('data-theme') === 'dark';
+        return dark ? '#3f3f46' : '#cbd5e1';
+      }}
       const {{ scaleMin, scaleMid, scaleMax }} = getMetricScale(metric, q);
       let t;
       if (v <= scaleMid) {{
@@ -1092,6 +1305,7 @@ def build_map():
     }}
 
     function formatMetricValue(v, metric) {{
+      if (v === null || v === undefined || !Number.isFinite(v)) return 'N/A';
       if (metric === 'c26') return Math.round(v).toLocaleString();
       if (metric === 'lq') return v.toFixed(2) + 'x';
       const prefix = (metric === 'yoy_pct' || metric === 'd30_pct') && v > 0 ? '+' : '';
@@ -1107,7 +1321,8 @@ def build_map():
       const id = String(feature.properties[idProp]).trim();
       const p = profilesDict[id];
       const m = extractMetricObj(p, streamKey);
-      const v = m[metric] || 0;
+      const rawV = m[metric];
+      const v = (rawV !== null && rawV !== undefined && Number.isFinite(rawV)) ? rawV : null;
       const ramp = getRampForMetric(metric);
       const fillColor = pickColor(v, ramp, metric, currentQuantiles);
       const accent = METRIC_ACCENTS[metric] || '#2563eb';
@@ -1223,22 +1438,26 @@ def build_map():
       const metric = document.getElementById('metric-select').value;
 
       const {{ profilesDict, gj, idProp }} = getGeoConfig(geoLevel);
+      if (!gj || !gj.features) return;
 
       const vals = [];
       gj.features.forEach(f => {{
         const id = String(f.properties[idProp]).trim();
         const m = extractMetricObj(profilesDict[id], streamKey);
-        vals.push(m[metric] || 0);
+        const rv = m[metric];
+        if (rv !== null && rv !== undefined && Number.isFinite(rv)) {{
+          vals.push(rv);
+        }}
       }});
       vals.sort((a, b) => a - b);
-      currentQuantiles = {{
-        minV: vals[0] || 0,
-        maxV: vals[vals.length - 1] || 1,
-        q20: vals[Math.floor(vals.length * 0.2)] || 0,
-        q40: vals[Math.floor(vals.length * 0.4)] || 0,
-        q60: vals[Math.floor(vals.length * 0.6)] || 0,
-        q80: vals[Math.floor(vals.length * 0.8)] || 0
-      }};
+      currentQuantiles = vals.length > 0 ? {{
+        minV: vals[0],
+        maxV: vals[vals.length - 1],
+        q20: vals[Math.floor(vals.length * 0.2)],
+        q40: vals[Math.floor(vals.length * 0.4)],
+        q60: vals[Math.floor(vals.length * 0.6)],
+        q80: vals[Math.floor(vals.length * 0.8)]
+      }} : {{ minV: 0, maxV: 0, q20: 0, q40: 0, q60: 0, q80: 0 }};
 
       activeHoverLayer = null;
       if (choroLayer) map.removeLayer(choroLayer);
@@ -1265,8 +1484,8 @@ def build_map():
               layer.setStyle({{ weight: 3.8, color: accent, fillOpacity: 0.90, opacity: 1 }});
               if (layer.bringToFront) layer.bringToFront();
 
-              const metricVal = formatMetricValue(m[metric] || 0, metric);
-              const areaColor = pickColor(m[metric] || 0, getRampForMetric(metric), metric, currentQuantiles);
+              const metricVal = formatMetricValue(m[metric], metric);
+              const areaColor = pickColor(m[metric], getRampForMetric(metric), metric, currentQuantiles);
               choroTooltip.setContent(`
                 <div style="font-weight:800;font-size:12px;color:var(--text-main);">${{loc.title}}</div>
                 <div style="font-size:11px;color:var(--text-dim);">${{loc.sub}}</div>
@@ -1333,7 +1552,7 @@ def build_map():
       `;
     }}
 
-    function selectFeatureById(geoLevel, id) {{
+    function syncSelectionUiAndFocus(geoLevel, id, restyleChoropleth) {{
       if (!choroLayer) return;
       const {{ profilesDict, idProp }} = getGeoConfig(geoLevel);
       const p = profilesDict[id];
@@ -1362,8 +1581,10 @@ def build_map():
         populateSmdDropdown('all');
       }}
 
-      choroLayer.setStyle(getFeatureStyle);
-      renderWardPermanentBoundaries();
+      if (restyleChoropleth) {{
+        choroLayer.setStyle(getFeatureStyle);
+        renderWardPermanentBoundaries();
+      }}
 
       let targetLayer = null;
       choroLayer.eachLayer(l => {{
@@ -1383,6 +1604,10 @@ def build_map():
       ensureMobileInspectorOpen();
     }}
 
+    function selectFeatureById(geoLevel, id) {{
+      syncSelectionUiAndFocus(geoLevel, id, true);
+    }}
+
     function handleWardDropdown(val) {{
       if (val === 'all') {{
         resetToDefault();
@@ -1390,69 +1615,97 @@ def build_map():
       }}
       selectedWardNum = String(val);
       selectedAncId = null;
+      selectedFeatureId = selectedWardNum;
       if (currentGeoLevel !== 'WARD') {{
         currentGeoLevel = 'WARD';
-        selectedFeatureId = selectedWardNum;
         updateMapChoropleth();
+        syncSelectionUiAndFocus('WARD', selectedWardNum, false);
+      }} else {{
+        selectFeatureById('WARD', selectedWardNum);
       }}
-      selectFeatureById('WARD', selectedWardNum);
+      collapseMobileControlPanel();
     }}
 
-    function handleAncDropdown(val) {{
+    async function handleAncDropdown(val) {{
       if (val === 'all') {{
         const wVal = document.getElementById('ward-filter-select').value;
         handleWardDropdown(wVal);
         return;
       }}
-      if (currentGeoLevel !== 'ANC') {{
-        currentGeoLevel = 'ANC';
-        selectedFeatureId = val;
-        updateMapChoropleth();
-      }}
-      selectFeatureById('ANC', val);
-    }}
-
-    function handleSmdDropdown(val) {{
-      if (val === 'all') {{
-        const aVal = document.getElementById('anc-filter-select').value;
-        handleAncDropdown(aVal);
+      try {{
+        await ensureGeoLevelLoaded('ANC');
+      }} catch (err) {{
+        console.error('Failed to load ANC map data:', err);
+        alert('Unable to load ANC boundaries. Run via local server (python3 -m http.server 8000).');
         return;
       }}
-      if (currentGeoLevel !== 'SMD') {{
-        currentGeoLevel = 'SMD';
-        selectedFeatureId = val;
-        updateMapChoropleth();
+      selectedFeatureId = val;
+      selectedAncId = val;
+      const meta = (GEO_STATS.ancs || {{}})[val] || ANC_META[val] || {{}};
+      const validWards = Array.isArray(meta.wards) && meta.wards.length ? meta.wards.map(String) : [String(meta.ward || '')];
+      if (!(selectedWardNum && validWards.includes(String(selectedWardNum))) && meta.ward) {{
+        selectedWardNum = String(meta.ward);
       }}
-      selectFeatureById('SMD', val);
+      if (currentGeoLevel !== 'ANC') {{
+        currentGeoLevel = 'ANC';
+        updateMapChoropleth();
+        syncSelectionUiAndFocus('ANC', val, false);
+      }} else {{
+        selectFeatureById('ANC', val);
+      }}
+      collapseMobileControlPanel();
     }}
 
+    async function handleSmdDropdown(val) {{
+      if (val === 'all') {{
+        const aVal = document.getElementById('anc-filter-select').value;
+        await handleAncDropdown(aVal);
+        return;
+      }}
+      try {{
+        await ensureGeoLevelLoaded('SMD');
+      }} catch (err) {{
+        console.error('Failed to load SMD map data:', err);
+        alert('Unable to load SMD boundaries. Run via local server (python3 -m http.server 8000).');
+        return;
+      }}
+      selectedFeatureId = val;
+      const meta = (GEO_STATS.smds || {{}})[val] || SMD_META[val] || {{}};
+      if (meta.anc) selectedAncId = meta.anc;
+      if (meta.ward) selectedWardNum = String(meta.ward);
+      if (currentGeoLevel !== 'SMD') {{
+        currentGeoLevel = 'SMD';
+        updateMapChoropleth();
+        syncSelectionUiAndFocus('SMD', val, false);
+      }} else {{
+        selectFeatureById('SMD', val);
+      }}
+      collapseMobileControlPanel();
+    }}
+
+    let _geoSearchTimer = null;
     function handleGeoSearch(query) {{
+      if (_geoSearchTimer) clearTimeout(_geoSearchTimer);
+      _geoSearchTimer = setTimeout(() => _runGeoSearch(query), 200);
+    }}
+
+    async function _runGeoSearch(query) {{
       const q = (query || '').trim().toUpperCase();
       if (!q) return;
 
       // Exact SMD match (e.g. "5E03", "SMD 5E03")
       const smdClean = q.replace(/^SMD\\s+/, '');
-      const smdMatch = Object.keys(GEO_STATS.smds || {{}}).find(id => id.toUpperCase() === smdClean);
+      const smdMatch = Object.keys(SMD_META).find(id => id.toUpperCase() === smdClean);
       if (smdMatch) {{
-        if (currentGeoLevel !== 'SMD') {{
-          currentGeoLevel = 'SMD';
-          selectedFeatureId = smdMatch;
-          updateMapChoropleth();
-        }}
-        selectFeatureById('SMD', smdMatch);
+        await handleSmdDropdown(smdMatch);
         return;
       }}
 
       // Exact ANC match (e.g. "1A", "ANC 1A")
       const ancClean = q.replace(/^ANC\\s+/, '');
-      const ancMatch = Object.keys(GEO_STATS.ancs).find(id => id.toUpperCase() === ancClean);
+      const ancMatch = Object.keys(ANC_META).find(id => id.toUpperCase() === ancClean);
       if (ancMatch) {{
-        if (currentGeoLevel !== 'ANC') {{
-          currentGeoLevel = 'ANC';
-          selectedFeatureId = ancMatch;
-          updateMapChoropleth();
-        }}
-        selectFeatureById('ANC', ancMatch);
+        await handleAncDropdown(ancMatch);
         return;
       }}
 
@@ -1464,13 +1717,15 @@ def build_map():
         return;
       }}
 
-      // Councilmember substring match
-      const cmWard = Object.keys(GEO_STATS.wards).find(w =>
-        GEO_STATS.wards[w].councilmember.toUpperCase().includes(q)
-      );
-      if (cmWard) {{
-        document.getElementById('ward-filter-select').value = cmWard;
-        handleWardDropdown(cmWard);
+      // Councilmember substring match (require >= 3 chars to avoid stray jumps)
+      if (q.length >= 3) {{
+        const cmWard = Object.keys(GEO_STATS.wards).find(w =>
+          GEO_STATS.wards[w].councilmember.toUpperCase().includes(q)
+        );
+        if (cmWard) {{
+          document.getElementById('ward-filter-select').value = cmWard;
+          handleWardDropdown(cmWard);
+        }}
       }}
     }}
 
@@ -1482,6 +1737,7 @@ def build_map():
       document.getElementById('stream-search').value = '';
       handleStreamSearch('');
       document.getElementById('stream-select').value = 'ALL';
+      document.getElementById('metric-select').value = 'c26';
       document.getElementById('geo-search').value = '';
       document.getElementById('ward-filter-select').value = 'all';
       populateAncDropdown('all');
@@ -1573,7 +1829,7 @@ def build_map():
         const catItems = [];
         (GEO_STATS.map_dynamic_codes || []).forEach(d => {{
           if (d.category !== catName) return;
-          const cm = (p.top_codes || {{}})[d.service_code];
+          const cm = unpackMetric((p.top_codes || {{}})[d.service_code], 0);
           if (cm && cm.c26 > 0) {{
             catItems.push({{
               service_desc: d.service_desc,
@@ -1608,32 +1864,34 @@ def build_map():
       `).join('')
         : '<div class="inspector-list-row"><span style="color:var(--text-dim);">None &gt;= 1.25x LQ</span></div>';
 
+      const yoyTxt = m.yoy_pct != null ? `${{m.yoy_pct >= 0 ? '+' : ''}}${{m.yoy_pct}}%` : 'N/A';
+      const d30Txt = m.d30_pct != null ? `${{m.d30_pct >= 0 ? '+' : ''}}${{m.d30_pct}}%` : 'N/A';
       document.getElementById('insp-body').innerHTML = `
         <div class="inspector-filter-pill">Filter: ${{escapeHtml(streamLabel)}}</div>
         <div class="inspector-stat-grid">
           <div class="stat-tile">
             <div class="stat-tile-lbl">2026 YTD</div>
-            <div class="stat-tile-val">${{m.c26.toLocaleString()}}</div>
+            <div class="stat-tile-val">${{(m.c26 || 0).toLocaleString()}}</div>
           </div>
           <div class="stat-tile">
             <div class="stat-tile-lbl">2025 YTD</div>
-            <div class="stat-tile-val">${{m.c25.toLocaleString()}}</div>
+            <div class="stat-tile-val">${{(m.c25 || 0).toLocaleString()}}</div>
           </div>
           <div class="stat-tile">
             <div class="stat-tile-lbl">Same-Period YoY</div>
-            <div class="stat-tile-val ${{m.yoy_pct >= 15 ? 'kw-surge' : ''}}">${{m.yoy_pct >= 0 ? '+' : ''}}${{m.yoy_pct}}%</div>
+            <div class="stat-tile-val ${{(m.yoy_pct ?? 0) >= 15 ? 'kw-surge' : ''}}">${{yoyTxt}}</div>
           </div>
           <div class="stat-tile">
             <div class="stat-tile-lbl">30-Day YoY</div>
-            <div class="stat-tile-val">${{m.d30_pct >= 0 ? '+' : ''}}${{m.d30_pct}}%</div>
+            <div class="stat-tile-val">${{d30Txt}}</div>
           </div>
           <div class="stat-tile">
             <div class="stat-tile-lbl">Location Quotient</div>
-            <div class="stat-tile-val">${{m.lq.toFixed(2)}}x</div>
+            <div class="stat-tile-val">${{(m.lq ?? 0).toFixed(2)}}x</div>
           </div>
           <div class="stat-tile">
             <div class="stat-tile-lbl">Open Backlog</div>
-            <div class="stat-tile-val">${{m.open_pct}}%</div>
+            <div class="stat-tile-val">${{m.open_pct ?? 0}}%</div>
           </div>
         </div>
         <div class="inspector-section-title">Top Requests</div>
@@ -1661,7 +1919,10 @@ def build_map():
       const cp = document.getElementById('control-panel');
       const fab = document.getElementById('mobile-fab-filters');
       if (cp) cp.classList.add('is-open');
-      if (fab) fab.textContent = '× Close';
+      if (fab) {{
+        fab.textContent = '\u00d7 Close';
+        fab.setAttribute('aria-expanded', 'true');
+      }}
       _setBackdrop(true);
       _setDrawerActive(true);
       _openDrawer = 'control';
@@ -1671,7 +1932,10 @@ def build_map():
       const cp = document.getElementById('control-panel');
       const fab = document.getElementById('mobile-fab-filters');
       if (cp) cp.classList.remove('is-open');
-      if (fab) fab.textContent = '☰ Layers';
+      if (fab) {{
+        fab.textContent = '☰ Layers';
+        fab.setAttribute('aria-expanded', 'false');
+      }}
       if (_openDrawer === 'control') {{
         _openDrawer = null;
         _setBackdrop(false);
@@ -1756,29 +2020,41 @@ def build_map():
     function initDrawerSwipeToDismiss(panelId, getType) {{
       const el = document.getElementById(panelId);
       if (!el) return;
-      let startY = 0, dragY = 0, dragging = false;
+      let startY = 0, dragY = 0, pointerDown = false, dragging = false, activePointerId = null;
 
       el.addEventListener('pointerdown', function(e) {{
         if (window.innerWidth > 768) return;
+        if (e.target.closest('a, button, input, select')) return;
         const handle = el.querySelector('.sheet-handle');
         const header = el.querySelector('.mobile-control-header') || el.querySelector('.inspector-header');
         const isHandle = (handle && handle.contains(e.target)) || (header && header.contains(e.target));
         if (!isHandle) return;
         startY = e.clientY;
         dragY = 0;
-        dragging = true;
-        el.style.transition = 'none';
-        el.setPointerCapture(e.pointerId);
+        pointerDown = true;
+        dragging = false;
+        activePointerId = e.pointerId;
       }});
 
       el.addEventListener('pointermove', function(e) {{
-        if (!dragging) return;
-        dragY = e.clientY - startY;
+        if (!pointerDown) return;
+        const dy = e.clientY - startY;
+        if (!dragging) {{
+          if (Math.abs(dy) <= 6) return;
+          dragging = true;
+          el.style.transition = 'none';
+          try {{ el.setPointerCapture(activePointerId); }} catch (_) {{}}
+        }}
+        dragY = dy;
         if (dragY > 0) el.style.transform = 'translateY(' + dragY + 'px)';
       }});
 
       function onEnd() {{
-        if (!dragging) return;
+        pointerDown = false;
+        if (!dragging) {{
+          dragY = 0;
+          return;
+        }}
         dragging = false;
         el.style.transition = '';
         el.style.transform = '';
@@ -1811,6 +2087,7 @@ def build_map():
 
       let wasMobile = window.innerWidth <= 768;
       window.addEventListener('resize', () => {{
+        if (map) map.invalidateSize();
         const isMobile = window.innerWidth <= 768;
         if (isMobile !== wasMobile) {{
           wasMobile = isMobile;
@@ -1821,7 +2098,10 @@ def build_map():
           _setBackdrop(false);
           _setDrawerActive(false);
           const fab = document.getElementById('mobile-fab-filters');
-          if (fab) fab.textContent = '☰ Layers';
+          if (fab) {{
+            fab.textContent = '☰ Layers';
+            fab.setAttribute('aria-expanded', 'false');
+          }}
         }}
       }});
 
@@ -1859,6 +2139,7 @@ def build_map():
         : streamSel.options[streamSel.selectedIndex].text.replace(/^Category:\\s*/, '');
       const metric = document.getElementById('metric-select').value;
       const metricLabel = METRIC_LABELS[metric] || metric;
+      const sanitizeSlug = s => String(s || '').replace(/[^a-zA-Z0-9._-]+/g, '-');
 
       if (currentGeoLevel === 'SMD' && selectedFeatureId) {{
         const p = (GEO_STATS.smds || {{}})[selectedFeatureId] || {{}};
@@ -1867,18 +2148,21 @@ def build_map():
         return {{
           title: `Single Member District Report: SMD ${{selectedFeatureId}}`,
           subtitle: `ANC ${{p.anc || selectedAncId || ''}} \u2022 Ward ${{p.ward || selectedWardNum || ''}} \u2022 Councilmember: ${{wardInfo ? wardInfo.councilmember : ''}}`,
-          metrics: `${{streamLabel}} | ${{metricLabel}}: ${{formatMetricValue(m[metric] || 0, metric)}} (2026 YTD: ${{(m.c26 || 0).toLocaleString()}})`,
-          filename: `dc-311-map-smd-${{selectedFeatureId}}-${{metric}}`
+          metrics: `${{streamLabel}} | ${{metricLabel}}: ${{formatMetricValue(m[metric], metric)}} (2026 YTD: ${{(m.c26 || 0).toLocaleString()}})`,
+          filename: sanitizeSlug(`dc-311-map-smd-${{selectedFeatureId}}-${{metric}}`)
         }};
       }}
       if (currentGeoLevel === 'ANC' && selectedFeatureId) {{
         const p = GEO_STATS.ancs[selectedFeatureId] || {{}};
         const m = extractMetricObj(p, streamKey);
+        const wardLabel = (Array.isArray(p.wards) && p.wards.length > 1)
+          ? `Wards ${{p.wards.join(' & ')}}`
+          : `Ward ${{p.ward || selectedWardNum || ''}}`;
         return {{
           title: `Advisory Neighborhood Commission Report: ANC ${{selectedFeatureId}}`,
-          subtitle: `Ward ${{p.ward || selectedWardNum || ''}} \u2022 Councilmember: ${{p.councilmember || ''}}`,
-          metrics: `${{streamLabel}} | ${{metricLabel}}: ${{formatMetricValue(m[metric] || 0, metric)}} (2026 YTD: ${{(m.c26 || 0).toLocaleString()}})`,
-          filename: `dc-311-map-anc-${{selectedFeatureId}}-${{metric}}`
+          subtitle: `${{wardLabel}} \u2022 Councilmember: ${{p.councilmember || ''}}`,
+          metrics: `${{streamLabel}} | ${{metricLabel}}: ${{formatMetricValue(m[metric], metric)}} (2026 YTD: ${{(m.c26 || 0).toLocaleString()}})`,
+          filename: sanitizeSlug(`dc-311-map-anc-${{selectedFeatureId}}-${{metric}}`)
         }};
       }}
       if (selectedWardNum) {{
@@ -1887,27 +2171,40 @@ def build_map():
         return {{
           title: `Ward Operational Report: Ward ${{selectedWardNum}}`,
           subtitle: `Councilmember: ${{p.councilmember || ''}}`,
-          metrics: `${{streamLabel}} | ${{metricLabel}}: ${{formatMetricValue(m[metric] || 0, metric)}} (2026 YTD: ${{(m.c26 || 0).toLocaleString()}})`,
-          filename: `dc-311-map-ward-${{selectedWardNum}}-${{metric}}`
+          metrics: `${{streamLabel}} | ${{metricLabel}}: ${{formatMetricValue(m[metric], metric)}} (2026 YTD: ${{(m.c26 || 0).toLocaleString()}})`,
+          filename: sanitizeSlug(`dc-311-map-ward-${{selectedWardNum}}-${{metric}}`)
         }};
       }}
       return {{
         title: 'DC 311 Sentinel Spatial Explorer',
         subtitle: 'Citywide Analysis across all 8 Wards, 46 ANCs, and 345 SMDs',
         metrics: `Filter: ${{streamLabel}} | Metric: ${{metricLabel}}`,
-        filename: `dc-311-map-citywide-${{metric}}`
+        filename: sanitizeSlug(`dc-311-map-citywide-${{metric}}`)
       }};
+    }}
+
+    async function captureCleanMapCanvas() {{
+      const mapEl = document.getElementById('map-interactive');
+      const hiddenEls = [];
+      document.querySelectorAll('.control-panel, .inspector-panel, .mobile-fab, .leaflet-control-zoom').forEach(el => {{
+        hiddenEls.push([el, el.style.visibility]);
+        el.style.visibility = 'hidden';
+      }});
+      try {{
+        return await html2canvas(mapEl, {{
+          useCORS: true,
+          allowTaint: false,
+          scale: 2.0
+        }});
+      }} finally {{
+        hiddenEls.forEach(([el, prev]) => {{ el.style.visibility = prev; }});
+      }}
     }}
 
     async function exportMapPdf() {{
       try {{
         const meta = getExportMetadata();
-        const mapEl = document.getElementById('map-interactive');
-        const canvas = await html2canvas(mapEl, {{
-          useCORS: true,
-          allowTaint: false,
-          scale: 2.0
-        }});
+        const canvas = await captureCleanMapCanvas();
 
         const {{ jsPDF }} = window.jspdf;
         // US Letter Landscape: 11" x 8.5"
@@ -1929,7 +2226,17 @@ def build_map():
         doc.text(meta.metrics, 0.5, 1.02);
         doc.text(`Generated: ${{new Date().toLocaleDateString()}} \u2022 Stamen Toner Basemap`, 10.5, 1.02, {{ align: 'right' }});
 
-        doc.addImage(imgData, 'PNG', 0.5, 1.15, 10.0, 6.75);
+        const maxW = 10.0;
+        const maxH = 6.75;
+        const ratio = canvas.width / canvas.height;
+        let w = maxW;
+        let h = w / ratio;
+        if (h > maxH) {{
+          h = maxH;
+          w = h * ratio;
+        }}
+        const x = 0.5 + (maxW - w) / 2;
+        doc.addImage(imgData, 'PNG', x, 1.15, w, h);
         doc.save(`${{meta.filename}}.pdf`);
       }} catch (err) {{
         console.error('Failed to export map PDF:', err);
@@ -1940,17 +2247,16 @@ def build_map():
     async function exportMapPng() {{
       try {{
         const meta = getExportMetadata();
-        const mapEl = document.getElementById('map-interactive');
-        const canvas = await html2canvas(mapEl, {{
-          useCORS: true,
-          allowTaint: false,
-          scale: 2.0
-        }});
-        const url = canvas.toDataURL('image/png');
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = `${{meta.filename}}.png`;
-        a.click();
+        const canvas = await captureCleanMapCanvas();
+        canvas.toBlob(blob => {{
+          if (!blob) return;
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = `${{meta.filename}}.png`;
+          a.click();
+          setTimeout(() => URL.revokeObjectURL(url), 1000);
+        }}, 'image/png');
       }} catch (err) {{
         console.error('Failed to export map PNG:', err);
         alert('Map PNG export failed: ' + (err.message || 'canvas render error'));
@@ -1970,8 +2276,7 @@ def build_map():
 """
 
     out_path = os.path.join(BASE_DIR, "map.html")
-    with open(out_path, "w", encoding="utf-8") as f:
-        f.write(html)
+    atomic_write_text(out_path, html)
     print(f"Compiled {out_path}")
 
 

@@ -34,8 +34,8 @@ This document codifies development standards, operational conventions, and archi
 
 - **Local Basemap Tiles (`tiles/light/` & `tiles/blacklite/`)**:
   - Basemap tiles are Stamen Toner, stored locally in `tiles/light/{z}/{x}/{y}.png` and `tiles/blacklite/{z}/{x}/{y}.png` for Zooms 11 through 17.
-- **Single-Hue Relative Intensity Color Ramps**:
-  - Choropleth fills use single-hue intensity gradients (light tint to deep dark shade) for volume, Location Quotient, and YoY surge intensity.
+- **Direct-to-Dark / Single-Hue & Colorblind-Safe Choropleths**:
+  - Choropleth fills use colorblind-safe single-hue intensity gradients (Blues for volume, Purples for Location Quotient, Ambers for open backlog) and diverging Blue-Grey-Orange ramps for YoY % changes.
 - **Permanent Ward Boundaries**:
   - Ward boundaries remain visible on the map with crisp contrast and dotted black/white outlines (`#000000` light / `#ffffff` dark, `dashArray: '2, 5'`).
 
@@ -65,6 +65,11 @@ This document codifies development standards, operational conventions, and archi
   - Raw 2025 and 2026 311 service requests (including `DETAILS`) and daily weather records are stored as Zstandard-compressed Parquet in `data/raw/` (gitignored) via `pyarrow`.
   - `scripts/build_warehouse.py` compiles `data/raw/`, GeoJSON boundaries, and `data/config.json` into `data/warehouse.duckdb` (gitignored, `duckdb>=2.0.0,<3.0.0`).
   - `scripts/analyze_311.py` queries `data/warehouse.duckdb` read-only to emit committed JSON artifacts (`data/summary_top.json`, `data/geography_stats.json`, `data/emerging_issues.json`, `data/operational_patterns.json`) consumed by the static HTML builders.
+  - `scripts/build_map_page.py` and `scripts/build_trends_page.py` write compact lazy-loaded geographic chunks into `data/web/` (`ancs_geo.json`, `ancs_stats.json`, `smds_geo.json`, `smds_stats.json`, `trends_wards.json`, `trends_ancs.json`, `trends_smds.json`) to keep initial HTML payloads lightweight.
+- **Shared Package (`dc_shared/`):**
+  - Reusable atomic I/O (`io_utils.py`), spatial/ANC utilities (`spatial_utils.py`), config loaders (`config.py`), UI/theme/JSON helpers (`ui_helpers.py`), and opt-in `zach-online` deploy helpers (`deploy.py` — requires `--deploy` and `CLOUDFLARE_ACCOUNT_ID` env var) live in `dc_shared/` and are imported by both `dc-311-sentinel` and sibling `dc-missed-collections`.
+- **Automated Verification (`tests/`):**
+  - Run `.venv/bin/python -m unittest discover -s tests -v` to verify spatial logic, offline pipeline regressions, HTML/JSON contracts, payload sizes, and strict zero-emoji compliance.
 - **Remote Backup (`rclone`):** `scripts/sync_gdrive.py` syncs `data/raw/` and `data/warehouse.duckdb` to/from `gdrive:dc-311-sentinel` (`push` / `pull` / `status`), requiring a personal Google Cloud OAuth `client_id` configured in `rclone`.
 - **Specific Service Query Granularity**: All individual `SERVICECODE` / `SERVICECODEDESCRIPTION` trends are tracked alongside category family rollups.
 - **Seasonality & Acceleration Controls**: Emerging issue detection evaluates YTD same-period YoY and recent 30-day YoY acceleration (excluding any 90-day window).

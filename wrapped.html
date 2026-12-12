@@ -6,6 +6,24 @@
   <meta name="robots" content="noindex, nofollow">
   <title>DC 311 Sentinel • 2026 Wrapped (Draft)</title>
   <!-- Self-hosted IBM Plex Mono (loaded via @font-face in CSS) -->
+  <script>
+    (function() {
+      var theme = 'light';
+      try {
+        var saved = localStorage.getItem("dc_311_sentinel_theme");
+        if (saved === 'dark' || saved === 'light') {
+          theme = saved;
+        } else if (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) {
+          theme = 'dark';
+        }
+      } catch (_) {
+        if (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) {
+          theme = 'dark';
+        }
+      }
+      document.documentElement.setAttribute('data-theme', theme);
+    })();
+  </script>
   <style>
     @font-face {
       font-family: 'IBM Plex Mono';
@@ -101,7 +119,6 @@
       --badge-bg: rgba(56, 189, 248, 0.12);
       --badge-border: rgba(56, 189, 248, 0.3);
     }
-
     *, *::before, *::after {
       box-sizing: border-box;
       margin: 0;
@@ -111,6 +128,11 @@
 
     input, button, select, textarea, optgroup {
       font-family: var(--font-mono) !important;
+    }
+
+    a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, [tabindex]:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
     }
 
     body {
@@ -126,7 +148,6 @@
     .kw-decline { color: var(--decline-color); font-weight: 700; }
     .kw-combined { color: var(--combined-color); font-weight: 700; }
     .kw-warn { color: var(--warning-color); font-weight: 700; }
-
     /* Top Navigation Bar */
     .site-nav {
       background: var(--bg-panel);
@@ -432,7 +453,6 @@
       background: var(--bg-input);
       color: var(--text-main);
     }
-
     .site-footer {
       margin-top: 56px;
       padding-top: 20px;
@@ -445,7 +465,6 @@
     .site-footer p {
       margin: 0;
     }
-
     @page {
       size: letter;
       margin: 0.5in;
@@ -579,13 +598,13 @@
   </style>
 </head>
 <body>
-  <nav class="site-nav">
+  <nav class="site-nav" aria-label="Primary navigation">
     <div class="nav-brand">
       <span class="nav-title">DC 311 Sentinel • 2026 Wrapped</span>
       <span class="nav-subtitle">Placeholder Draft — 2026 Sentinel Data through Dec 12, 2026</span>
     </div>
     <div class="nav-links">
-      <button id="theme-toggle-btn" class="btn-action" onclick="toggleTheme()">Theme: Light</button>
+      <button type="button" id="theme-toggle-btn" class="btn-action" aria-pressed="false" onclick="toggleTheme()">Theme: Light</button>
     </div>
   </nav>
 
@@ -632,7 +651,7 @@
           <div class="kpi-sub">vs. 70.0h in 2025</div>
         </div>
         <div class="kpi-box">
-          <div class="kpi-num">85.2%<br><span style="font-size:15px;" class="kw-surge">(-2.9%)</span></div>
+          <div class="kpi-num">85.2%<br><span style="font-size:15px;" class="kw-surge">(-2.9 pp)</span></div>
           <div class="kpi-label">On-Time SLA Compliance</div>
           <div class="kpi-sub">vs. 88.1% in 2025</div>
         </div>
@@ -947,7 +966,6 @@
         .replace(/'/g, '&#39;');
     }
 
-    // Theme Management
     function safeGetStorage(key) {
       try { return localStorage.getItem(key); } catch (_) { return null; }
     }
@@ -955,16 +973,23 @@
       try { localStorage.setItem(key, val); } catch (_) {}
     }
 
-    let currentTheme = 'light';
-    const savedTheme = safeGetStorage('dc_311_sentinel_theme');
-    if (savedTheme === 'dark' || savedTheme === 'light') {
-      currentTheme = savedTheme;
-    } else if (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) {
-      currentTheme = 'dark';
+    let currentTheme = document.documentElement.getAttribute('data-theme');
+    if (currentTheme !== 'dark' && currentTheme !== 'light') {
+      const savedTheme = safeGetStorage('dc_311_sentinel_theme');
+      if (savedTheme === 'dark' || savedTheme === 'light') {
+        currentTheme = savedTheme;
+      } else if (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) {
+        currentTheme = 'dark';
+      } else {
+        currentTheme = 'light';
+      }
+      document.documentElement.setAttribute('data-theme', currentTheme);
     }
-    document.documentElement.setAttribute('data-theme', currentTheme);
     const themeBtn = document.getElementById('theme-toggle-btn');
-    if (themeBtn) themeBtn.innerText = currentTheme === 'dark' ? 'Theme: Dark' : 'Theme: Light';
+    if (themeBtn) {
+      themeBtn.innerText = currentTheme === 'dark' ? 'Theme: Dark' : 'Theme: Light';
+      themeBtn.setAttribute('aria-pressed', String(currentTheme === 'dark'));
+    }
 
     function toggleTheme() {
       const nextTheme = currentTheme === 'dark' ? 'light' : 'dark';
@@ -972,7 +997,10 @@
       document.documentElement.setAttribute('data-theme', nextTheme);
       safeSetStorage('dc_311_sentinel_theme', nextTheme);
       const btn = document.getElementById('theme-toggle-btn');
-      if (btn) btn.innerText = nextTheme === 'dark' ? 'Theme: Dark' : 'Theme: Light';
+      if (btn) {
+        btn.innerText = nextTheme === 'dark' ? 'Theme: Dark' : 'Theme: Light';
+        btn.setAttribute('aria-pressed', String(nextTheme === 'dark'));
+      }
       if (typeof window.onThemeChange === 'function') {
         window.onThemeChange(nextTheme);
       }
@@ -988,35 +1016,47 @@
       if (!tbody) return;
       const rows = Array.from(tbody.querySelectorAll('tr'));
 
-      headers.forEach(h => h.removeAttribute('data-sort-dir'));
+      headers.forEach(h => {
+        h.removeAttribute('data-sort-dir');
+        h.setAttribute('aria-sort', 'none');
+      });
       th.setAttribute('data-sort-dir', dir);
+      th.setAttribute('aria-sort', dir === 'asc' ? 'ascending' : 'descending');
 
       const isBottom = v => {
         if (v === null || v === undefined) return true;
         const s = String(v).trim().toUpperCase();
-        return s === 'NEW' || s === 'N/A' || s === 'NULL' || s === 'UNDEFINED' || s === '-' || s === 'NONE';
+        return s === '' || s === 'NEW' || s === 'N/A' || s === 'NULL' || s === 'UNDEFINED' || s === '-' || s === 'NONE';
+      };
+
+      const getRowTieKey = row => {
+        const c1 = row.children[1] ? row.children[1].textContent.trim() : '';
+        const c0 = row.children[0] ? row.children[0].textContent.trim() : '';
+        return c1 || c0;
       };
 
       rows.sort((a, b) => {
         const cellA = a.children[colIdx];
         const cellB = b.children[colIdx];
         if (!cellA || !cellB) return 0;
-        const valA = cellA.getAttribute('data-val') !== null ? cellA.getAttribute('data-val') : cellA.innerText.trim();
-        const valB = cellB.getAttribute('data-val') !== null ? cellB.getAttribute('data-val') : cellB.innerText.trim();
+        const rawA = cellA.getAttribute('data-val');
+        const rawB = cellB.getAttribute('data-val');
+        const txtCellA = cellA.textContent.trim();
+        const txtCellB = cellB.textContent.trim();
+        const valA = rawA !== null ? rawA : txtCellA;
+        const valB = rawB !== null ? rawB : txtCellB;
 
-        const aBottom = isBottom(valA) || isBottom(cellA.innerText.trim());
-        const bBottom = isBottom(valB) || isBottom(cellB.innerText.trim());
+        const aBottom = isBottom(valA) || isBottom(txtCellA);
+        const bBottom = isBottom(valB) || isBottom(txtCellB);
 
         if (aBottom && !bBottom) return 1;
         if (!aBottom && bBottom) return -1;
         if (aBottom && bBottom) {
-          const aIsNew = String(valA).trim().toUpperCase() === 'NEW' || cellA.innerText.trim().toUpperCase() === 'NEW';
-          const bIsNew = String(valB).trim().toUpperCase() === 'NEW' || cellB.innerText.trim().toUpperCase() === 'NEW';
+          const aIsNew = String(valA).trim().toUpperCase() === 'NEW' || txtCellA.toUpperCase() === 'NEW';
+          const bIsNew = String(valB).trim().toUpperCase() === 'NEW' || txtCellB.toUpperCase() === 'NEW';
           if (aIsNew && !bIsNew) return -1;
           if (!aIsNew && bIsNew) return 1;
-          const txtA = a.children[1] ? a.children[1].innerText.trim() : '';
-          const txtB = b.children[1] ? b.children[1].innerText.trim() : '';
-          return txtA.localeCompare(txtB);
+          return getRowTieKey(a).localeCompare(getRowTieKey(b));
         }
 
         const numA = parseFloat(String(valA).replace(/[,%+$x]/g, ''));
@@ -1028,6 +1068,9 @@
         } else {
           cmp = String(valA).localeCompare(String(valB), undefined, { numeric: true, sensitivity: 'base' });
         }
+        if (cmp === 0) {
+          return getRowTieKey(a).localeCompare(getRowTieKey(b));
+        }
         return dir === 'asc' ? cmp : -cmp;
       });
 
@@ -1038,10 +1081,25 @@
       if (!tableEl) return;
       const headers = tableEl.querySelectorAll('thead th');
       headers.forEach((th) => {
-        th.addEventListener('click', () => {
-          const currentDir = th.getAttribute('data-sort-dir') || 'desc';
-          const nextDir = currentDir === 'asc' ? 'desc' : 'asc';
+        th.setAttribute('tabindex', '0');
+        th.setAttribute('role', 'button');
+        th.setAttribute('aria-sort', 'none');
+        const triggerSort = () => {
+          const cur = th.getAttribute('data-sort-dir');
+          let nextDir;
+          if (!cur) {
+            nextDir = th.classList.contains('num') ? 'desc' : 'asc';
+          } else {
+            nextDir = cur === 'asc' ? 'desc' : 'asc';
+          }
           sortTableByHeader(tableEl, th, nextDir);
+        };
+        th.addEventListener('click', triggerSort);
+        th.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            triggerSort();
+          }
         });
       });
     }
@@ -1053,7 +1111,9 @@
       const csvLines = rows.filter(r => r.style.display !== 'none').map(row => {
         const cells = Array.from(row.querySelectorAll('th, td'));
         return cells.map(c => {
-          let val = c.innerText.replace(/\s+/g, ' ').trim();
+          const clone = c.cloneNode(true);
+          clone.querySelectorAll('.sort-indicator').forEach(el => el.remove());
+          let val = clone.textContent.replace(/\s+/g, ' ').trim();
           if (/^[=@\t\r]|^[+-](?!\d+(\.\d+)?%?$)/.test(val)) val = "'" + val;
           return '"' + val.replace(/"/g, '""') + '"';
         }).join(',');
@@ -1064,7 +1124,7 @@
       a.href = url;
       a.download = filename;
       a.click();
-      URL.revokeObjectURL(url);
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
     }
 
     function exportTableToPDF(tableId, title, filename) {
@@ -1074,6 +1134,10 @@
       }
       const { jsPDF } = window.jspdf;
       const doc = new jsPDF({ orientation: 'landscape', unit: 'in', format: 'letter' });
+      if (typeof doc.autoTable !== 'function') {
+        window.print();
+        return;
+      }
       doc.setFont('courier', 'bold');
       doc.setFontSize(12);
       doc.text(title, 0.5, 0.55);

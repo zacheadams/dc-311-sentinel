@@ -20,6 +20,7 @@ from ui_common import (
     COMMON_THEME_AND_SORT_JS,
     render_footer,
 )
+from dc_shared.io_utils import atomic_write_text
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -42,13 +43,13 @@ def _format_hour_12(hour_idx):
 
 def _render_standalone_nav(subtitle):
     """Render standalone header without Index/Map/Trends navigation links."""
-    return f"""  <nav class="site-nav">
+    return f"""  <nav class="site-nav" aria-label="Primary navigation">
     <div class="nav-brand">
       <span class="nav-title">DC 311 Sentinel • 2026 Wrapped</span>
       <span class="nav-subtitle">{escape(subtitle)}</span>
     </div>
     <div class="nav-links">
-      <button id="theme-toggle-btn" class="btn-action" onclick="toggleTheme()">Theme: Light</button>
+      <button type="button" id="theme-toggle-btn" class="btn-action" aria-pressed="false" onclick="toggleTheme()">Theme: Light</button>
     </div>
   </nav>"""
 
@@ -68,7 +69,9 @@ def build_wrapped():
     cutoff_label = f"{cutoff_dt.strftime('%b')} {cutoff_dt.day}, {cutoff_dt.year}"
 
     sla_delta = meta["sla_pct_2026"] - meta["sla_pct_2025"]
-    med_pct = ((meta["median_res_hours_2026"] - meta["median_res_hours_2025"]) / meta["median_res_hours_2025"]) * 100
+    med25 = meta.get("median_res_hours_2025")
+    med26 = meta.get("median_res_hours_2026")
+    med_pct = ((med26 - med25) / med25) * 100 if (med25 and med26 is not None) else 0.0
     yoy_cls = "kw-surge" if meta["yoy_pct"] > 0 else ("kw-decline" if meta["yoy_pct"] < 0 else "")
     d30_cls = "kw-surge" if meta["d30_yoy_pct"] > 0 else ("kw-decline" if meta["d30_yoy_pct"] < 0 else "")
     med_cls = "kw-decline" if med_pct < 0 else ("kw-surge" if med_pct > 0 else "")
@@ -351,7 +354,7 @@ def build_wrapped():
           <div class="kpi-sub">vs. {meta['median_res_hours_2025']:.1f}h in 2025</div>
         </div>
         <div class="kpi-box">
-          <div class="kpi-num">{meta['sla_pct_2026']:.1f}%<br><span style="font-size:15px;" class="{sla_cls}">({sla_delta:+.1f}%)</span></div>
+          <div class="kpi-num">{meta['sla_pct_2026']:.1f}%<br><span style="font-size:15px;" class="{sla_cls}">({sla_delta:+.1f} pp)</span></div>
           <div class="kpi-label">On-Time SLA Compliance</div>
           <div class="kpi-sub">vs. {meta['sla_pct_2025']:.1f}% in 2025</div>
         </div>
@@ -482,7 +485,7 @@ def build_wrapped():
       </div>
     </section>
 
-{render_footer()}
+{render_footer(meta.get("cutoff_date"))}
   </main>
 
 {COMMON_THEME_AND_SORT_JS}
@@ -491,8 +494,7 @@ def build_wrapped():
 """
 
     out_path = os.path.join(BASE_DIR, "wrapped.html")
-    with open(out_path, "w", encoding="utf-8") as f:
-        f.write(html)
+    atomic_write_text(out_path, html)
     print(f"Compiled {out_path}")
 
 

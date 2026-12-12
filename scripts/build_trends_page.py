@@ -2,10 +2,10 @@
 """
 Compiles the Trends & Geographic Subset Monitor (tables.html).
 Evaluates specific 311 service requests using:
-- YTD Same-Period YoY Ratio & Completion Times (Jan 1 - Nov 9, 2026 vs 2025)
+- YTD Same-Period YoY Ratio & Completion Times
 - Recent 30-Day YoY Ratio & Completion Times
 - Geographic subset filtering across Citywide, Wards, ANCs, and SMDs
-- Weekly request volume and completion time comparative trajectories
+- Monthly request volume and completion time comparative trajectories
 
 Strictly adheres to Agents.md:
 - Primary monospace font (IBM Plex Mono)
@@ -27,6 +27,7 @@ from ui_common import (
     render_footer,
     safe_json_for_script,
 )
+from dc_shared.io_utils import atomic_write_json, atomic_write_text
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -38,8 +39,22 @@ def build_trends():
         patterns = json.load(f)
 
     items = emerging["items"]
-    geo_trends = emerging.get("geo_trends", {})
+    full_geo_trends = emerging.get("geo_trends", {})
+    full_geo_data = full_geo_trends.get("geo_data", {})
     temporal = patterns["temporal"]
+
+    web_dir = os.path.join(BASE_DIR, "data", "web")
+    ward_geo_data = {k: v for k, v in full_geo_data.items() if k.startswith("W:")}
+    anc_geo_data = {k: v for k, v in full_geo_data.items() if k.startswith("A:")}
+    smd_geo_data = {k: v for k, v in full_geo_data.items() if k.startswith("S:")}
+    atomic_write_json(os.path.join(web_dir, "trends_wards.json"), ward_geo_data, separators=(",", ":"))
+    atomic_write_json(os.path.join(web_dir, "trends_ancs.json"), anc_geo_data, separators=(",", ":"))
+    atomic_write_json(os.path.join(web_dir, "trends_smds.json"), smd_geo_data, separators=(",", ":"))
+
+    geo_trends = dict(full_geo_trends)
+    geo_trends["geo_data"] = {
+        k: v for k, v in full_geo_data.items() if k == "CITY"
+    }
 
     # Build initial Citywide YTD table rows for immediate SSR / first paint
     table_rows_html = []
@@ -58,17 +73,17 @@ def build_trends():
         tpct_cls = "kw-surge" if (tpct_val or 0) >= 20 else ("kw-decline" if (tpct_val or 0) <= -15 else "")
 
         table_rows_html.append(
-            f"""            <tr data-code="{escape(x['service_code'])}" data-cat="{escape(x['category'])}">
-              <td><code>{escape(x['service_code'])}</code></td>
-              <td><a href="#chart-anchor" class="traj-select-link" style="color:var(--text-main);font-weight:700;">{escape(x['service_desc'])}</a></td>
-              <td>{escape(x['category'])}</td>
-              <td class="num" data-val="{x['ytd_2026']}">{x['ytd_2026']:,}</td>
-              <td class="num" data-val="{x['ytd_2025']}">{x['ytd_2025']:,}</td>
-              <td class="num {yoy_cls}" data-val="{yoy_val if yoy_val is not None else 'NEW'}">{yoy_str}</td>
-              <td class="num" data-val="{t26_val if t26_val is not None else 'N/A'}">{t26_str}</td>
-              <td class="num" data-val="{t25_val if t25_val is not None else 'N/A'}">{t25_str}</td>
-              <td class="num {tpct_cls}" data-val="{tpct_val if tpct_val is not None else 'N/A'}">{tpct_str}</td>
-            </tr>"""
+            f'<tr data-code="{escape(x["service_code"])}" data-cat="{escape(x["category"])}">'
+            f'<td><code>{escape(x["service_code"])}</code></td>'
+            f'<td><a href="#chart-anchor" class="traj-select-link" style="color:var(--text-main);font-weight:700;">{escape(x["service_desc"])}</a></td>'
+            f'<td>{escape(x["category"])}</td>'
+            f'<td class="num" data-val="{x["ytd_2026"]}">{x["ytd_2026"]:,}</td>'
+            f'<td class="num" data-val="{x["ytd_2025"]}">{x["ytd_2025"]:,}</td>'
+            f'<td class="num {yoy_cls}" data-val="{yoy_val if yoy_val is not None else "NEW"}">{yoy_str}</td>'
+            f'<td class="num" data-val="{t26_val if t26_val is not None else "N/A"}">{t26_str}</td>'
+            f'<td class="num" data-val="{t25_val if t25_val is not None else "N/A"}">{t25_str}</td>'
+            f'<td class="num {tpct_cls}" data-val="{tpct_val if tpct_val is not None else "N/A"}">{tpct_str}</td>'
+            '</tr>'
         )
 
     categories_unique = sorted({x["category"] for x in items})
@@ -133,15 +148,15 @@ def build_trends():
           <h2 class="section-title">Trends by Request</h2>
         </div>
         <div>
-          <button class="btn-action" onclick="exportTrendsChartPng()">Export PNG</button>
-          <button class="btn-action" onclick="exportTrendsChartPdf()">Export PDF</button>
+          <button type="button" class="btn-action" onclick="exportTrendsChartPng()">Export PNG</button>
+          <button type="button" class="btn-action" onclick="exportTrendsChartPdf()">Export PDF</button>
         </div>
       </div>
       <!-- Request Subset Selector Card -->
       <div class="card" style="margin-bottom:12px;padding:12px 14px;">
         <div style="font-size:11px;font-weight:700;color:var(--text-muted);text-transform:uppercase;letter-spacing:0.5px;margin-bottom:10px;">Request Subset</div>
         <div style="margin-bottom:12px;">
-          <input type="search" id="traj-search" placeholder="Search service request, category, or code (e.g. Sanitation, Abandoned Vehicle, S0031)..." style="width:100%;max-width:540px;" oninput="handleTrajSearch(this.value)" onsearch="handleTrajSearch(this.value)">
+          <input type="search" id="traj-search" aria-label="Search service request, category, or code" placeholder="Search service request, category, or code (e.g. Sanitation, Abandoned Vehicle, S0031)..." style="width:100%;max-width:540px;" oninput="handleTrajSearch(this.value)" onsearch="handleTrajSearch(this.value)">
         </div>
         <div class="req-selector-grid">
           <div class="control-group" style="min-width:0;flex:1;">
@@ -198,8 +213,8 @@ def build_trends():
           <h2 class="section-title">Trends by Geography</h2>
         </div>
         <div>
-          <button class="btn-action" onclick="exportTableToCSV('emerging-table', 'dc_311_trends.csv')">Export CSV</button>
-          <button class="btn-action" onclick="exportTableToPDF('emerging-table', 'DC 311 Trends', 'dc_311_trends.pdf')">Export PDF</button>
+          <button type="button" class="btn-action" onclick="exportTrendsTableCsv()">Export CSV</button>
+          <button type="button" class="btn-action" onclick="exportTrendsTablePdf()">Export PDF</button>
         </div>
       </div>
 
@@ -207,7 +222,7 @@ def build_trends():
       <div class="card" style="margin-bottom:12px;padding:12px 14px;">
         <div style="font-size:11px;font-weight:700;color:var(--text-muted);text-transform:uppercase;letter-spacing:0.5px;margin-bottom:10px;">Geographic Subset</div>
         <div style="margin-bottom:12px;">
-          <input type="search" id="smd-search" placeholder="Search SMD (e.g. 5E03), ANC, or Ward..." style="width:100%;max-width:540px;" oninput="handleGeoSearch(this.value)">
+          <input type="search" id="smd-search" aria-label="Search SMD, ANC, or Ward" placeholder="Search SMD (e.g. 5E03), ANC, or Ward..." style="width:100%;max-width:540px;" oninput="handleGeoSearch(this.value)">
         </div>
         <div class="geo-selector-grid">
           <div class="control-group" style="min-width:0;flex:1;">
@@ -255,10 +270,10 @@ def build_trends():
           </select>
         </div>
         <div class="control-group" style="flex:1;min-width:180px;">
-          <input type="search" id="filter-search" placeholder="Search code or description..." style="width:100%;" oninput="filterTrendsTable()">
+          <input type="search" id="filter-search" aria-label="Filter trends table by code or description" placeholder="Search code or description..." style="width:100%;" oninput="filterTrendsTable()">
         </div>
         <div>
-          <button class="btn-action" onclick="resetGeoFilter()">Reset Geography</button>
+          <button type="button" class="btn-action" onclick="resetGeoFilter()">Reset Geography</button>
         </div>
       </div>
 
@@ -284,7 +299,7 @@ def build_trends():
       </div>
     </section>
 
-{render_footer()}
+{render_footer(emerging.get("cutoff_date"))}
   </main>
 
 {COMMON_THEME_AND_SORT_JS}
@@ -342,22 +357,6 @@ def build_trends():
     }}
 
     function handleTrajSearch(query) {{
-      const q = (query || '').trim().toLowerCase();
-      const catSel = document.getElementById('traj-cat-select');
-      const allCats = [...new Set(Object.values(GEO_TRENDS.code_info || {{}}).map(x => x.cat).filter(Boolean))].sort();
-
-      // If user typed a query that matches a category name, sync Category dropdown
-      if (q && catSel) {{
-        const qStem = q.endsWith('s') && q.length > 3 ? q.slice(0, -1) : q;
-        const matchedCat = allCats.find(c => {{
-          const lc = c.toLowerCase();
-          return lc === q || lc === qStem || lc.startsWith(q) || lc.startsWith(qStem) ||
-                 lc.split(/[^a-z0-9]+/i).some(w => w.startsWith(q) || w.startsWith(qStem));
-        }});
-        if (matchedCat && catSel.value !== matchedCat) {{
-          catSel.value = matchedCat;
-        }}
-      }}
       updateTrajectoryOptions(true);
     }}
 
@@ -444,7 +443,9 @@ def build_trends():
         codeSel.appendChild(opt);
       }});
 
-      if (keepCurrentIfPossible && matchingCodes.includes(currentVal)) {{
+      if (defaultCode && matchingCodes.includes(defaultCode)) {{
+        codeSel.value = defaultCode;
+      }} else if (keepCurrentIfPossible && matchingCodes.includes(currentVal)) {{
         codeSel.value = currentVal;
       }} else {{
         codeSel.value = matchingCodes[0];
@@ -463,11 +464,6 @@ def build_trends():
         catSel.value = info.cat;
       }}
       updateTrajectoryOptions(true, code);
-      const codeSel = document.getElementById('traj-code-select');
-      if (codeSel) {{
-        codeSel.value = code;
-      }}
-      renderTrajectoryChart();
     }}
 
     function toggleTrajDataset(idx) {{
@@ -493,13 +489,13 @@ def build_trends():
       legendEl.innerHTML = items.map(it => {{
         const vis = trajChart.isDatasetVisible(it.idx);
         const iconSvg = it.type === 'line'
-          ? `<svg width="28" height="12" style="margin-right:8px;flex-shrink:0;"><line x1="0" y1="6" x2="28" y2="6" stroke="${{it.color}}" stroke-width="2.2" stroke-dasharray="3,3"/><circle cx="14" cy="6" r="3.5" fill="${{it.color}}" stroke="${{colors.bgCard}}" stroke-width="1"/></svg>`
-          : `<svg width="28" height="12" style="margin-right:8px;flex-shrink:0;"><rect x="0" y="2" width="28" height="8" rx="2" fill="${{it.bg}}" stroke="${{it.border}}" stroke-width="1"/></svg>`;
+          ? `<svg width="28" height="12" style="margin-right:8px;flex-shrink:0;" aria-hidden="true"><line x1="0" y1="6" x2="28" y2="6" stroke="${{it.color}}" stroke-width="2.2" stroke-dasharray="3,3"/><circle cx="14" cy="6" r="3.5" fill="${{it.color}}" stroke="${{colors.bgCard}}" stroke-width="1"/></svg>`
+          : `<svg width="28" height="12" style="margin-right:8px;flex-shrink:0;" aria-hidden="true"><rect x="0" y="2" width="28" height="8" rx="2" fill="${{it.bg}}" stroke="${{it.border}}" stroke-width="1"/></svg>`;
         return `
-          <div onclick="toggleTrajDataset(${{it.idx}})" style="display:flex;align-items:center;cursor:pointer;opacity:${{vis ? 1 : 0.35}};text-decoration:${{vis ? 'none' : 'line-through'}};user-select:none;">
+          <button type="button" aria-pressed="${{vis}}" onclick="toggleTrajDataset(${{it.idx}})" style="background:none;border:none;padding:2px 4px;font:inherit;display:flex;align-items:center;cursor:pointer;opacity:${{vis ? 1 : 0.35}};text-decoration:${{vis ? 'none' : 'line-through'}};user-select:none;">
             ${{iconSvg}}
             <span style="color:var(--text-main);font-weight:600;">${{it.label}}</span>
-          </div>
+          </button>
         `;
       }}).join('');
     }}
@@ -679,7 +675,41 @@ def build_trends():
       return _allSmdMap;
     }}
 
-    function handleWardDropdown(val) {{
+    const _trendLoadPromises = {{}};
+
+    async function ensureTrendGeoLoaded(prefix) {{
+      const urlMap = {{
+        'W:': 'data/web/trends_wards.json',
+        'A:': 'data/web/trends_ancs.json',
+        'S:': 'data/web/trends_smds.json'
+      }};
+      const url = urlMap[prefix];
+      if (!url) return;
+      if (_trendLoadPromises[prefix]) return _trendLoadPromises[prefix];
+      _trendLoadPromises[prefix] = fetch(url)
+        .then(res => {{
+          if (!res.ok) throw new Error(`HTTP ${{res.status}}`);
+          return res.json();
+        }})
+        .then(chunk => {{
+          if (!GEO_TRENDS.geo_data) GEO_TRENDS.geo_data = {{}};
+          Object.assign(GEO_TRENDS.geo_data, chunk);
+        }})
+        .catch(err => {{
+          delete _trendLoadPromises[prefix];
+          throw err;
+        }});
+      return _trendLoadPromises[prefix];
+    }}
+
+    function showTrendsLoadingRow(label) {{
+      const tbody = document.querySelector('#emerging-table tbody');
+      if (tbody) {{
+        tbody.innerHTML = `<tr><td colspan="9" style="text-align:center;padding:18px;color:var(--text-muted);">Loading ${{escapeHtml(label)}} trends...</td></tr>`;
+      }}
+    }}
+
+    async function handleWardDropdown(val) {{
       const ancSel = document.getElementById('anc-select');
       const smdSel = document.getElementById('smd-select');
 
@@ -707,12 +737,20 @@ def build_trends():
         }}
         smdSel.innerHTML = '<option value="all">— Select ANC First —</option>';
         smdSel.disabled = true;
+        if (!(GEO_TRENDS.geo_data && GEO_TRENDS.geo_data[currentGeoKey])) {{
+          showTrendsLoadingRow(`Ward ${{val}}`);
+          try {{
+            await ensureTrendGeoLoaded('W:');
+          }} catch (err) {{
+            console.error('Failed to load Ward trends:', err);
+          }}
+        }}
       }}
 
       renderTrendsTable();
     }}
 
-    function handleAncDropdown(val) {{
+    async function handleAncDropdown(val) {{
       const wardVal = document.getElementById('ward-select').value;
       const smdSel = document.getElementById('smd-select');
 
@@ -722,6 +760,14 @@ def build_trends():
         currentGeoLabel = wInfo ? wInfo.name : `Ward ${{wardVal}}`;
         smdSel.innerHTML = '<option value="all">— Select ANC First —</option>';
         smdSel.disabled = true;
+        if (!(GEO_TRENDS.geo_data && GEO_TRENDS.geo_data[currentGeoKey])) {{
+          showTrendsLoadingRow(`Ward ${{wardVal}}`);
+          try {{
+            await ensureTrendGeoLoaded('W:');
+          }} catch (err) {{
+            console.error('Failed to load Ward trends:', err);
+          }}
+        }}
       }} else {{
         currentGeoKey = 'A:' + val;
         const aInfo = GEO_TRENDS.hierarchy && GEO_TRENDS.hierarchy.ancs && GEO_TRENDS.hierarchy.ancs[val];
@@ -733,21 +779,26 @@ def build_trends():
         smdSel.innerHTML = `<option value="all">All SMDs in ANC ${{escapeHtml(val)}}</option>`;
         if (aInfo && aInfo.smds) {{
           aInfo.smds.forEach(s => {{
-            if (wardVal && wardVal !== 'all' && GEO_TRENDS.hierarchy.smd_ward && GEO_TRENDS.hierarchy.smd_ward[s] && GEO_TRENDS.hierarchy.smd_ward[s] !== wardVal) {{
-              // Include all SMDs of the multi-ward ANC or annotate those in the other ward? Keep all SMDs in the ANC for completeness
-            }}
             const opt = document.createElement('option');
             opt.value = s;
             opt.textContent = `SMD ${{s}}`;
             smdSel.appendChild(opt);
           }});
         }}
+        if (!(GEO_TRENDS.geo_data && GEO_TRENDS.geo_data[currentGeoKey])) {{
+          showTrendsLoadingRow(`ANC ${{val}}`);
+          try {{
+            await ensureTrendGeoLoaded('A:');
+          }} catch (err) {{
+            console.error('Failed to load ANC trends:', err);
+          }}
+        }}
       }}
 
       renderTrendsTable();
     }}
 
-    function handleSmdDropdown(val) {{
+    async function handleSmdDropdown(val) {{
       const ancVal = document.getElementById('anc-select').value;
 
       if (val === 'all') {{
@@ -761,12 +812,26 @@ def build_trends():
       }} else {{
         currentGeoKey = 'S:' + val;
         currentGeoLabel = `SMD ${{val}}`;
+        if (!(GEO_TRENDS.geo_data && GEO_TRENDS.geo_data[currentGeoKey])) {{
+          showTrendsLoadingRow(`SMD ${{val}}`);
+          try {{
+            await ensureTrendGeoLoaded('S:');
+          }} catch (err) {{
+            console.error('Failed to load SMD trends:', err);
+          }}
+        }}
       }}
 
       renderTrendsTable();
     }}
 
+    let _geoSearchTimer = null;
     function handleGeoSearch(query) {{
+      if (_geoSearchTimer) clearTimeout(_geoSearchTimer);
+      _geoSearchTimer = setTimeout(() => _runGeoSearch(query), 180);
+    }}
+
+    async function _runGeoSearch(query) {{
       const q = (query || '').trim().toUpperCase();
       if (!q) return;
 
@@ -775,13 +840,14 @@ def build_trends():
       if (smdClean in smdMap) {{
         const anc = smdMap[smdClean];
         const aInfo = GEO_TRENDS.hierarchy.ancs[anc];
-        const ward = aInfo ? aInfo.ward : anc[0];
+        const smdWardMap = GEO_TRENDS.hierarchy.smd_ward || {{}};
+        const ward = smdWardMap[smdClean] || (aInfo ? aInfo.ward : anc[0]);
         document.getElementById('ward-select').value = ward;
-        handleWardDropdown(ward);
+        await handleWardDropdown(ward);
         document.getElementById('anc-select').value = anc;
-        handleAncDropdown(anc);
+        await handleAncDropdown(anc);
         document.getElementById('smd-select').value = smdClean;
-        handleSmdDropdown(smdClean);
+        await handleSmdDropdown(smdClean);
         return;
       }}
 
@@ -789,16 +855,16 @@ def build_trends():
       if (GEO_TRENDS.hierarchy && GEO_TRENDS.hierarchy.ancs && GEO_TRENDS.hierarchy.ancs[ancClean]) {{
         const ward = GEO_TRENDS.hierarchy.ancs[ancClean].ward;
         document.getElementById('ward-select').value = ward;
-        handleWardDropdown(ward);
+        await handleWardDropdown(ward);
         document.getElementById('anc-select').value = ancClean;
-        handleAncDropdown(ancClean);
+        await handleAncDropdown(ancClean);
         return;
       }}
 
       const wardClean = q.replace(/^WARD[ \t]*/i, '');
       if (['1','2','3','4','5','6','7','8'].includes(wardClean)) {{
         document.getElementById('ward-select').value = wardClean;
-        handleWardDropdown(wardClean);
+        await handleWardDropdown(wardClean);
       }}
     }}
 
@@ -813,6 +879,15 @@ def build_trends():
 
     function renderTrendsTable() {{
       const isYTD = (document.getElementById('filter-period').value === 'YTD');
+      const thC26 = document.getElementById('th-c26');
+      const thC25 = document.getElementById('th-c25');
+      const thT26 = document.getElementById('th-t26');
+      const thT25 = document.getElementById('th-t25');
+      if (thC26) thC26.textContent = isYTD ? '2026 #' : '2026 30d #';
+      if (thC25) thC25.textContent = isYTD ? '2025 #' : '2025 30d #';
+      if (thT26) thT26.textContent = isYTD ? '2026 Time' : '2026 30d Time';
+      if (thT25) thT25.textContent = isYTD ? '2025 Time' : '2025 30d Time';
+
       const rawRows = (GEO_TRENDS.geo_data && GEO_TRENDS.geo_data[currentGeoKey]) || [];
       const tbody = document.querySelector('#emerging-table tbody');
 
@@ -871,13 +946,33 @@ def build_trends():
       const rows = document.querySelectorAll('#emerging-table tbody tr');
       rows.forEach(r => {{
         const rCat = r.getAttribute('data-cat');
-        const txt = r.innerText.toLowerCase();
+        const txt = r.textContent.toLowerCase();
 
         const matchCat = (cat === 'ALL' || rCat === cat);
         const matchQ = (!q || txt.includes(q));
 
         r.style.display = (matchCat && matchQ) ? '' : 'none';
       }});
+    }}
+
+    function getTrendsTableExportMeta() {{
+      const period = document.getElementById('filter-period').value || 'YTD';
+      const periodLabel = period === 'YTD' ? 'Year-to-Date' : 'Last 30 Days';
+      const slug = String(currentGeoKey || 'CITY').toLowerCase().replace(/[^a-z0-9_-]+/g, '-');
+      return {{
+        title: `DC 311 Trends \u2022 ${{currentGeoLabel}} (${{periodLabel}})`,
+        filename: `dc_311_trends_${{slug}}_${{period.toLowerCase()}}`
+      }};
+    }}
+
+    function exportTrendsTableCsv() {{
+      const meta = getTrendsTableExportMeta();
+      exportTableToCSV('emerging-table', `${{meta.filename}}.csv`);
+    }}
+
+    function exportTrendsTablePdf() {{
+      const meta = getTrendsTableExportMeta();
+      exportTableToPDF('emerging-table', meta.title, `${{meta.filename}}.pdf`);
     }}
 
     function getTrendsChartExportMeta() {{
@@ -892,18 +987,29 @@ def build_trends():
       }};
     }}
 
+    function renderOpaqueCardCanvas(cardEl) {{
+      const colors = getChartColors();
+      return html2canvas(cardEl, {{
+        useCORS: true,
+        backgroundColor: colors.bgCard,
+        scale: 2.0
+      }});
+    }}
+
     async function exportTrendsChartPng() {{
       try {{
         const meta = getTrendsChartExportMeta();
         const cardEl = document.getElementById('traj-chart-card');
-        const canvas = await html2canvas(cardEl, {{
-          useCORS: true,
-          scale: 2.0
-        }});
-        const a = document.createElement('a');
-        a.href = canvas.toDataURL('image/png');
-        a.download = `${{meta.filename}}.png`;
-        a.click();
+        const canvas = await renderOpaqueCardCanvas(cardEl);
+        canvas.toBlob(blob => {{
+          if (!blob) return;
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = `${{meta.filename}}.png`;
+          a.click();
+          setTimeout(() => URL.revokeObjectURL(url), 1000);
+        }}, 'image/png');
       }} catch (err) {{
         console.error('Failed to export trends PNG:', err);
         alert('PNG export failed: ' + (err.message || 'canvas render error'));
@@ -914,10 +1020,7 @@ def build_trends():
       try {{
         const meta = getTrendsChartExportMeta();
         const cardEl = document.getElementById('traj-chart-card');
-        const canvas = await html2canvas(cardEl, {{
-          useCORS: true,
-          scale: 2.0
-        }});
+        const canvas = await renderOpaqueCardCanvas(cardEl);
         const {{ jsPDF }} = window.jspdf;
         // US Letter Landscape: 11" x 8.5"
         const doc = new jsPDF({{ orientation: 'landscape', format: 'letter', unit: 'in' }});
@@ -1075,8 +1178,7 @@ def build_trends():
 """
 
     out_path = os.path.join(BASE_DIR, "tables.html")
-    with open(out_path, "w", encoding="utf-8") as f:
-        f.write(html)
+    atomic_write_text(out_path, html)
     print(f"Compiled {out_path}")
 
 
