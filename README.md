@@ -71,8 +71,9 @@ python3 -m venv .venv
 # Run unit and data integrity test suite
 .venv/bin/python -m unittest discover -s tests -v
 
-# Sync raw Parquet and DuckDB warehouse to personal Google Drive (via rclone)
+# Sync raw Parquet and DuckDB warehouse with personal Google Drive (via rclone)
 .venv/bin/python scripts/sync_gdrive.py push
+.venv/bin/python scripts/sync_gdrive.py pull
 .venv/bin/python scripts/sync_gdrive.py status
 
 # Run full pipeline and automatically sync to Google Drive
@@ -81,3 +82,18 @@ python3 -m venv .venv
 # Start local web server
 python3 -m http.server 8000
 ```
+
+---
+
+## Data Storage & Backup
+
+The repository uses a three-tier storage layout so large raw/analytical files stay out of Git while compiled site artifacts remain version-controlled:
+
+1. **Raw Parquet (`data/raw/`, gitignored):** `sr_2025.parquet`, `sr_2026.parquet`, `dc_weather_daily.parquet`, and `fetch_manifest.json`, written with `pyarrow` by `scripts/fetch_311_data.py` and `scripts/fetch_weather.py`.
+2. **Analytical Warehouse (`data/warehouse.duckdb`, gitignored):** Local DuckDB database (`duckdb>=2.0.0,<3.0.0`) rebuilt from `data/raw/`, GeoJSON boundaries (`dc_ancs.geojson`, `dc_wards.geojson`, `dc_smds.geojson`), and `data/config.json` by `scripts/build_warehouse.py`.
+3. **Committed Site Artifacts (`data/*.json`, `*.html`):** Generated from `data/warehouse.duckdb` by `scripts/analyze_311.py` and the `scripts/build_*_page.py` scripts.
+
+### Remote Backup & New Machine Setup (`rclone`)
+- `scripts/sync_gdrive.py` syncs `data/raw/` and `data/warehouse.duckdb` with `gdrive:dc-311-sentinel` via `rclone`.
+- **On a new machine:** Run `.venv/bin/python scripts/sync_gdrive.py pull` to restore `data/raw/` and `data/warehouse.duckdb` before running `scripts/update_pipeline.py` incrementally (otherwise `scripts/update_pipeline.py --full` will re-download all 2025–2026 records from Open Data DC and rebuild the warehouse).
+- **OAuth `client_id` requirement:** Configure the `gdrive:` remote in `rclone` with your own Google Cloud OAuth `client_id` and `client_secret` (rclone's shared Google Drive `client_id` is being retired in 2026). If your Google Cloud OAuth consent screen is in **Testing** mode, add your Google account under **Test users** (or click **Publish App** to avoid 7-day refresh token expiration).

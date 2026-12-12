@@ -61,6 +61,10 @@ This document codifies development standards, operational conventions, and archi
 
 ## 6. Data Warehouse & Analytical Architecture
 
-- **Columnar Parquet + DuckDB**: Raw 2025 and 2026 311 service requests (including `DETAILS`) and daily weather records are stored as compressed Parquet in `data/raw/` (gitignored) and queried via `duckdb` + `pyarrow`.
+- **Three-Tier Storage (Parquet + DuckDB + JSON):**
+  - Raw 2025 and 2026 311 service requests (including `DETAILS`) and daily weather records are stored as Zstandard-compressed Parquet in `data/raw/` (gitignored) via `pyarrow`.
+  - `scripts/build_warehouse.py` compiles `data/raw/`, GeoJSON boundaries, and `data/config.json` into `data/warehouse.duckdb` (gitignored, `duckdb>=2.0.0,<3.0.0`).
+  - `scripts/analyze_311.py` queries `data/warehouse.duckdb` read-only to emit committed JSON artifacts (`data/summary_top.json`, `data/geography_stats.json`, `data/emerging_issues.json`, `data/operational_patterns.json`) consumed by the static HTML builders.
+- **Remote Backup (`rclone`):** `scripts/sync_gdrive.py` syncs `data/raw/` and `data/warehouse.duckdb` to/from `gdrive:dc-311-sentinel` (`push` / `pull` / `status`), requiring a personal Google Cloud OAuth `client_id` configured in `rclone`.
 - **Specific Service Query Granularity**: All individual `SERVICECODE` / `SERVICECODEDESCRIPTION` trends are tracked alongside category family rollups.
 - **Seasonality & Acceleration Controls**: Emerging issue detection evaluates YTD same-period YoY and recent 30-day YoY acceleration (excluding any 90-day window).
