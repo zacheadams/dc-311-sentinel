@@ -89,7 +89,6 @@ def main():
     run_step("build_trends_page.py")
     run_step("build_map_page.py")
     run_step("build_tables_page.py")
-    run_step("build_wrapped_page.py")
     run_step("build_wards_page.py")
     build_redirects()
 

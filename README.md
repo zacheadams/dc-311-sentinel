@@ -2,9 +2,10 @@
 
 > [!NOTE]
 > The technical documentation in this repository's Markdown files (`README.md`, `Agents.md`) is structured for automated agents, indexing, and technical architecture reference. The interactive analyses, spatial visualizations, and sortable matrices are published on the rendered site:
-> - **[Project Hub & Specific Request Trend Explorer (`index.html`)](https://zacheadams.github.io/dc-311-sentinel/)**
-> - **[Trends & Geographic Subset Monitor (`tables.html`)](https://zacheadams.github.io/dc-311-sentinel/tables.html)**
-> - **[Interactive Spatial Choropleth Map (`map.html`)](https://zacheadams.github.io/dc-311-sentinel/map.html)**
+> - **[Project Hub & Specific Request Trend Explorer (`index.html`)](https://zach.online/311-sentinel/)** ([GitHub Pages](https://zacheadams.github.io/dc-311-sentinel/))
+> - **[Trends & Geographic Subset Monitor (`tables.html`)](https://zach.online/311-sentinel/tables.html)** ([GitHub Pages](https://zacheadams.github.io/dc-311-sentinel/tables.html))
+> - **[Interactive Spatial Choropleth Map (`map.html`)](https://zach.online/311-sentinel/map.html)** ([GitHub Pages](https://zacheadams.github.io/dc-311-sentinel/map.html))
+> - **[Scorecards & Repeat Hotspots (`other.html`)](https://zach.online/311-sentinel/other.html)** ([GitHub Pages](https://zacheadams.github.io/dc-311-sentinel/other.html))
 
 An open spatial and operational intelligence platform evaluating Washington, DC 311 service requests across **2025 (`440,538` valid non-test requests)** and **2026 YTD (`487,553` non-test requests through December 12, 2026)** (plus `238` excluded admin test rows retained raw in `data/warehouse.duckdb`).
 
@@ -41,7 +42,8 @@ python3 -m venv .venv
 # Run full refetch when healing historical edits on ArcGIS
 .venv/bin/python scripts/fetch_311_data.py --full
 
-# Opt-in deploy to sibling zach-online (requires CLOUDFLARE_ACCOUNT_ID env var)
+# Opt-in manual Wrangler fallback deploy to sibling zach-online (requires CLOUDFLARE_ACCOUNT_ID env var;
+# standard production deploys push updated thought timestamps to zach-online main for GitHub Actions Direct Upload)
 .venv/bin/python scripts/update_pipeline.py --deploy
 
 # Run unit and data integrity test suite
